@@ -4,6 +4,7 @@ using System.Text;
 using Syncfusion.Blazor.Data;
 using System.Dynamic;
 using System.Linq.Expressions;
+using System.Threading.Tasks;
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
@@ -11,6 +12,29 @@ using Syncfusion.Blazor.Inputs;
 
 namespace Syncfusion.Blazor.Grids.Internal
 {
+    internal sealed class GridEditorValueContext
+    {
+        private readonly Func<GridColumn, bool> _isEditable;
+        private readonly Func<GridColumn, bool> _isMixed;
+        private readonly Func<GridColumn, object?, Task> _setValue;
+
+        internal GridEditorValueContext(
+            Func<GridColumn, bool> isEditable,
+            Func<GridColumn, bool> isMixed,
+            Func<GridColumn, object?, Task> setValue)
+        {
+            _isEditable = isEditable;
+            _isMixed = isMixed;
+            _setValue = setValue;
+        }
+
+        internal bool IsEditable(GridColumn column) => _isEditable(column);
+
+        internal bool IsMixed(GridColumn column) => _isMixed(column);
+
+        internal Task SetValueAsync(GridColumn column, object? value) => _setValue(column, value);
+    }
+
 
     /// <summary>
     /// Represents the base class for an editable cell in a grid.
@@ -29,6 +53,9 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// </summary>
         [CascadingParameter]
         public SfGrid<T>? Parent { get; set; }
+
+        [CascadingParameter]
+        internal GridEditorValueContext? ToolPanelEditorContext { get; set; }
 
         /// <summary>
         /// Gets or sets the column associated with the cell.
@@ -123,16 +150,37 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         #endregion
         #region ValueChanged
-        internal void ValueChanged<TVal>(TVal newValue)
+        internal Task ValueChanged<TVal>(TVal newValue)
         {
-            Value = newValue!;
-            if (Parent != null && Parent.EditModule != null)
-            {
-                Parent.EditModule.SetValue<TVal>(newValue, Column?.Field!);
-            }
+            return SetEditorValue(newValue);
         }
 
         #endregion
+
+        internal Task SetEditorValue<TVal>(TVal newValue)
+        {
+            Value = newValue!;
+            if (ToolPanelEditorContext == null)
+            {
+                if (Parent != null && Parent.EditModule != null)
+                {
+                    Parent.EditModule.SetValue<TVal>(newValue, Column?.Field!);
+                }
+                return Task.CompletedTask;
+            }
+
+            return SetToolPanelEditorValue(newValue);
+        }
+
+        private async Task SetToolPanelEditorValue<TVal>(TVal newValue)
+        {
+            if (Column == null || string.IsNullOrWhiteSpace(Column.Field))
+            {
+                return;
+            }
+
+            await ToolPanelEditorContext!.SetValueAsync(Column, newValue).ConfigureAwait(true);
+        }
 
         internal string? FieldName;
 
@@ -143,7 +191,9 @@ namespace Syncfusion.Blazor.Grids.Internal
             Parent!.EditSettings?.Mode == EditMode.Dialog ? FloatLabelType.Always : FloatLabelType.Never;
 
         internal bool Enabled =>
-            Parent!.EditModule!.isEditable(Column!);
+            ToolPanelEditorContext?.IsEditable(Column!) ?? Parent!.EditModule!.isEditable(Column!);
+
+        internal bool IsMixedValue => ToolPanelEditorContext?.IsMixed(Column!) == true;
 
         internal Dictionary<string, object> InputAttr =>
             new Dictionary<string, object>() { { "data-sf-style", $"text-align: {Column!.TextAlign}" } };
@@ -153,7 +203,7 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// </summary>
         protected override void OnInitialized()
         {
-            if (Parent != null && Parent.EditModule != null)
+            if (ToolPanelEditorContext == null && Parent != null && Parent.EditModule != null)
             {
                 Parent.EditModule.EditContext = EditContext;
             }

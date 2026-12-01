@@ -87,6 +87,13 @@ namespace Syncfusion.Blazor.Grids
         public GridColumnChooserSettings? ColumnChooserSettings { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether the sidebar tool panel is enabled.
+        /// </summary>
+        /// <value><c>true</c> to enable the sidebar; otherwise, <c>false</c>. The default value is <c>false</c>.</value>
+        /// <remarks>Configure panels through nested <see cref="GridToolPanelSettings"/> content.</remarks>
+        public bool EnableToolPanel { get; set; }
+
+        /// <summary>
         /// Gets or sets the column menu items.
         /// </summary>
         public object? ColumnMenuItems { get; set; }

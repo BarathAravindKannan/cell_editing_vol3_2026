@@ -5,16 +5,204 @@
 @using Syncfusion.Blazor.Data
 @using Syncfusion.Blazor.Buttons
 @using Syncfusion.Blazor.Internal;
-@using System.Text.RegularExpressions
 @using Syncfusion.Blazor.DropDowns
 @using System.Globalization;
 @using Syncfusion.Blazor.Grids;
-@using System.Dynamic;
 
 @typeparam TContent
 
 
 @namespace Syncfusion.Blazor.Grids.Internal
+@{
+    RenderFragment filterMenuContent = @<div class="e-flmenu-maindiv" id="@(($"{Column?.Uid}-flmenu"))">
+                    @{
+                        Foperator = Filter<TContent>.GetColumnOperator(this.Column!);
+                        object Fvalue = null!;
+                    }
+                    @if (Parent?.FilterSettings?.Columns?.Count > 0)
+                    {
+
+                        GFilterColumn = Parent.FilterSettings.Columns.Where(e => e.Uid == Column?.Uid).FirstOrDefault();
+                        @if (GFilterColumn != null)
+                        {
+                            bool isJsonElement = GFilterColumn.Value?.GetType().Name == "JsonElement";
+                            Fvalue = isJsonElement ? SfBaseUtils.ChangeType(GFilterColumn.Value!, Column?.ValueType!) : GFilterColumn.Value!;
+                            Foperator = GFilterColumn.Operator.ToString().ToLower(CultureInfo.InvariantCulture);   
+                        }
+                    }
+                    
+                    <div class="e-flm_optrdiv">
+                        @switch (Column?.Type)
+                        {
+                            case ColumnType.Date:
+                            case ColumnType.DateOnly:
+                            case ColumnType.TimeOnly:
+                            case ColumnType.DateTime:
+                            case ColumnType.Integer:
+                            case ColumnType.Double:
+                            case ColumnType.Long:
+                            case ColumnType.Decimal:
+                                _numberIndex = (!string.IsNullOrEmpty(Foperator) && _numberIndex == null) ? Filter<TContent>.GetOperatorIndex(NumberDropDown!, Foperator) : (_numberIndex != null ? _numberIndex : 0);
+                                    <SfDropDownList aria-label="@(Localizer!.GetText(GridLocaleKeys.FilterOperator))" ID="@(($"{Column?.Uid}-floptr"))" @ref="NumberOperatorDropDown" @key="Column?.Uid" @bind-Index="@_numberIndex" TValue="string" TItem="object" DataSource=@NumberDropDown EnableRtl="@Parent!.EnableRtl">
+                                    <DropDownListFieldSettings Text="Text" Value="Value"></DropDownListFieldSettings>
+                                    <DropDownListEvents TValue="string" TItem="object" ValueChange="@OnFilterOperatorChanged"></DropDownListEvents>
+                                </SfDropDownList>
+                                break;
+                            case ColumnType.Boolean:
+                                _booleanIndex = (!string.IsNullOrEmpty(Foperator) && _booleanIndex == null) ? Filter<TContent>.GetOperatorIndex(BooleanDropDown!, Foperator) : (_booleanIndex != null ? _booleanIndex : 0);
+                                    <SfDropDownList aria-label="@(Localizer!.GetText(GridLocaleKeys.FilterOperator))" ID="@(($"{Column?.Uid}-floptr"))" @key="Column?.Uid" @ref="BoolOperatorDropDown" @bind-Index="@_booleanIndex" TValue="string" TItem="object" DataSource=@BooleanDropDown EnableRtl="@Parent!.EnableRtl">
+                                    <DropDownListFieldSettings Text="Text" Value="Value"></DropDownListFieldSettings>
+                                    <DropDownListEvents TValue="string" TItem="object" ValueChange="@OnFilterOperatorChanged"></DropDownListEvents>
+                                </SfDropDownList>
+                                break;
+                            default:
+                                _stringIndex = (!string.IsNullOrEmpty(Foperator) && _stringIndex == null) ? Filter<TContent>
+                                    .GetOperatorIndex(StringDropDown!, Foperator) : (_stringIndex != null ? _stringIndex : 0);
+                                    <SfDropDownList aria-label="@(Localizer!.GetText(GridLocaleKeys.FilterOperator))" ID="@(($"{Column?.Uid}-floptr"))" @key="Column?.Uid" @ref="StringOperatorDropDown" @bind-Index="@_stringIndex" TValue="string" TItem="object" DataSource=@StringDropDown  EnableRtl="@Parent!.EnableRtl">
+                                    <DropDownListFieldSettings Text="Text" Value="Value"></DropDownListFieldSettings>
+                                    <DropDownListEvents TValue="string" TItem="object" ValueChange="@OnFilterOperatorChanged"></DropDownListEvents>
+                                </SfDropDownList>
+                                break;
+                        }
+                    </div>
+                    <div class="e-flmenu-valuediv">
+                            @if (Parent.FilterModule != null && !Parent.FilterModule.ShouldTemplateDispose)
+                            {
+                                @if (Column?.FilterTemplate != null && ModelInstance != null)
+                                {
+                                    if (GFilterColumn != null)
+                                    {
+                                        Filter<TContent>.UpdateFilterModel(ModelInstance, GFilterColumn, Fvalue, Column?.ValueType, Parent.EnablePersistence);
+                                    }
+                                    else
+                                    {
+                                        ModelInstance?.GetType()?.GetProperty("Uid")?.SetValue(ModelInstance, Column?.Uid);
+                                        string? filterOperator = GetColumnFilterOperator();
+                                        ModelInstance?.GetType()?.GetProperty("Operator")?.SetValue(ModelInstance, Filter<TContent>.GetFilterOperator(filterOperator!));
+                                    }
+                                    @Column?.FilterTemplate(ModelInstance!);
+                                }
+                                else if (Column?.ValueType != null && !Parent.FilterModule.ShouldTemplateDispose)
+                                {
+                                    
+                                    Fvalue = IsNullOrEmptyOperator(GetColumnFilterOperator()!) ? null! : (Fvalue?.GetType().Name == "JsonElement" ? SfBaseUtils.ChangeType(Fvalue, Column?.ValueType!) : Fvalue)!;
+                                    _isInteger = Parent.FilterModule.IntConvertedList.ContainsKey(Column?.ValueType!);
+                                    _isLong = Parent.FilterModule.LongConvertedList.ContainsKey(Column?.ValueType!);
+                                    @if (Column?.Type == ColumnType.Integer || Column?.Type == ColumnType.Double || Column?.Type == ColumnType.Long || Column?.Type == ColumnType.Decimal)
+                                    {
+                                        var ConvertedValue = Filter<TContent>.TryParseNullable(Fvalue?.ToString()!, Parent.FilterModule.IntConvertedList.ContainsKey(Column.ValueType), Parent.FilterModule.LongConvertedList.ContainsKey(Column.ValueType));
+                                        @if (_isInteger)
+                                        {
+                                            <SfNumericTextBox aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="NumericValueasInt" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" Placeholder="@(Localizer.GetText(GridLocaleKeys.EnterValue))" ID="@(($"numberui-{Column?.Uid}"))" Value="@((int?)ConvertedValue)" TValue="int?" Step="@(step != null ? (int?)step : 1)" Min="minValue != null ? (int)minValue : int.MinValue" Max="maxValue != null ? (int)maxValue : int.MaxValue" @attributes=numericTextBoxAttributes>
+                                                <NumericTextBoxEvents TValue="int?" ValueChange="@OnIntegerFilterValueChanged"></NumericTextBoxEvents>
+                                            </SfNumericTextBox>
+                                        }
+                                        else if(_isLong)
+                                        {
+                                            <SfNumericTextBox aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref = "NumericValueasLong" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" Placeholder="@(Localizer.GetText(GridLocaleKeys.EnterValue))" ID="@(($"numberui -{ Column?.Uid}"))" Value="@((long?)ConvertedValue)" TValue="long?" Step="@(step != null ? (long?)Convert.ToInt64(step) : 1)" Min="minValue != null ? (long?)Convert.ToInt64(minValue) : long.MinValue" Max="maxValue != null ? (long?)Convert.ToInt64(maxValue) : long.MaxValue"  @attributes=numericTextBoxAttributes>
+                                                <NumericTextBoxEvents TValue="long?" ValueChange="@OnLongFilterValueChanged"></NumericTextBoxEvents>
+                                            </SfNumericTextBox>
+                                        }
+                                        else
+                                        {
+                                            <SfNumericTextBox aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="NumericValueasDouble" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" Placeholder="@(Localizer.GetText(GridLocaleKeys.EnterValue))" ID="@(($"numberui-{Column?.Uid}"))" Value="@((double?)ConvertedValue)" TValue="double?" Step="@(step != null ? (double?)Convert.ToDouble(step) : 1)" Min="minValue != null ? (double?)Convert.ToDouble(minValue) : double.MinValue" Max="maxValue != null ? (double?)Convert.ToDouble(maxValue) : double.MaxValue" @attributes=numericTextBoxAttributes>
+                                                <NumericTextBoxEvents TValue="double?" ValueChange="@OnDoubleFilterValueChanged"></NumericTextBoxEvents>
+                                            </SfNumericTextBox>
+                                        }
+                                    }
+                                    @if (Column?.Type == ColumnType.Boolean)
+                                    {
+                                        <SfDropDownList aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="BoolDropDown" ID="@(($"boolui-{Column?.Uid}"))" Value="@((bool?)Fvalue)" TValue="bool?" TItem="DropdownBoolean" DataSource="@DropData" @attributes=dropDownListAttributes>
+                                            <DropDownListFieldSettings Text="Text" Value="Value"></DropDownListFieldSettings>
+                                            <DropDownListEvents TValue="bool?" TItem="DropdownBoolean" ValueChange="@OnBooleanFilterValueChanged"></DropDownListEvents>
+                                        </SfDropDownList>
+                                    }
+                                    @if (Column?.Type == ColumnType.Date)
+                                    {
+                                        <SfDatePicker aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="DatePicker" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" Placeholder="@(Localizer.GetText(GridLocaleKeys.ChooseDate))" TValue="DateTime?" Value=(DateTime?)Fvalue ValueChanged="@OnPickerValueChanged" @attributes=datePickerAttributes @onchange="OnDateValueChanged"></SfDatePicker>
+                                        //TODO Ensured Globalization
+                                    }
+                                    @if (Column?.Type == ColumnType.DateOnly)
+                                    {
+                                        <SfDatePicker aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="DateOnlyPicker" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" Placeholder="@(Localizer.GetText(GridLocaleKeys.ChooseDate))" TValue="DateOnly?" Value=(DateOnly?)Fvalue ValueChanged="@OnPickerValueChanged" @attributes=datePickerAttributes @onchange="OnDateValueChanged"></SfDatePicker>
+                                        //TODO Ensured Globalization
+                                    }
+                                    @if (Column?.Type == ColumnType.TimeOnly)
+                                    {
+                                        <SfTimePicker aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="TimeOnlyPicker" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" Placeholder="@(Localizer.GetText(GridLocaleKeys.ChooseTime))" TValue="TimeOnly?" Value=(TimeOnly?)Fvalue ValueChanged="@OnPickerValueChanged" @attributes=timePickerAttributes @onchange="OnDateValueChanged"></SfTimePicker>
+                                    }
+                                    @if (Column?.Type == ColumnType.DateTime)
+                                    {
+                                        <SfDateTimePicker aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="DateTimePicker" Enabled="@GetNumberClass(_numberIndex, NumberDropDown!)" Format="@Column?.Format" @key="Column?.Uid" Placeholder="@(Localizer.GetText(GridLocaleKeys.ChooseDate))" TValue="DateTime?" Value=(DateTime?)Fvalue ValueChanged="@OnPickerValueChanged" @attributes=dateTimePickerAttributes @onchange="OnDateValueChanged"></SfDateTimePicker>
+                                    }
+                                    @if (Parent?.FilterSettings?.EnableTemporalValidation == true && IsDateFilterInvalid)
+                                    {
+                                        <div class="validation-message">@ValidationMessage</div>
+                                    }
+
+                                    @if (Column?.Type == ColumnType.String)
+                                    {
+                                        DataManager filterDataManager = ((Column?.IsForeignColumn() == true) ? Column.DataManager : Parent!.DataManager) ?? new DataManager();
+                                        IEnumerable<object> Json = filterDataManager?.Json != null ? (Column?.IsForeignColumn() == true) ? DataUtil.GetDistinct(filterDataManager.Json, Column?.ForeignKeyValue ?? "") : (IEnumerable<object>)DataUtil.GetDistinct<TContent>(filterDataManager.Json.Cast<TContent>(), Column?.Field ?? "") : null!;
+
+                                        if ((Column?.IsForeignColumn() == true) && (Column?.IsGridForeignColumn == true))
+                                        {
+                                            model = new FilterAutoCompleteModel()
+                                            {
+                                                DataManager = Column?.DataManager!,
+                                                Column = Column!,
+                                                Json = Json!,
+                                                Id = "strui" + Column?.Uid,
+                                                FilterValue = Fvalue?.ToString()!,
+                                                FilterOperator = Filter<TContent>.GetFilterType(StringOperatorDropDown?.Value!),
+                                                PlaceHolder = Localizer.GetText(GridLocaleKeys.EnterValue)
+                                            };
+                                            @Column?.GetAutoComplete()!(model)
+                                            ;
+                                        }
+                                        else if ((Column?.Field?.Contains('.') == true))
+                                        {
+                                            <SfAutoComplete aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="AutoComplete" @key="Column?.Uid" Enabled="@GetClass(_stringIndex, StringDropDown!)" ID="@(($"strui-{Column?.Uid}"))" Query="@Parent!.Query" Autofill=enableAutoFill  Placeholder="@(Localizer.GetText(GridLocaleKeys.EnterValue))" TItem="TContent" TValue="string" Value=@((string)Fvalue?.ToString()!) @attributes=autoCompleteAttributes>
+                                                <SfDataManager Headers=@filterDataManager?.Headers GraphQLAdaptorOptions=@filterDataManager?.GraphQLAdaptorOptions HttpClientInstance="@filterDataManager?.HttpClientInstance" Url=@filterDataManager?.Url Json="@Json" AdaptorInstance="@filterDataManager?.AdaptorInstance" Adaptor="@filterDataManager!.Adaptor" Offline="@filterDataManager.Offline">
+                                                    @filterDataManager?.ChildContent
+                                                </SfDataManager>
+                                                <AutoCompleteFieldSettings Value="@((Column?.IsForeignColumn() == true) ? Column?.ForeignKeyValue : Column?.Field)"></AutoCompleteFieldSettings>
+                                                <AutoCompleteEvents TItem="TContent" TValue="string" OnActionBegin="@BeginHandler" CustomValueSpecifier="CustomValueHandler" Created="@CreatedHandler" Filtering="CustomFilterQuery" DataBound="AutoCompleteDataBound" ValueChange="@OnStringFilterValueChanged"></AutoCompleteEvents>
+                                            </SfAutoComplete>
+                                        }
+                                        else
+                                        {
+                                            <SfAutoComplete aria-label="@(Localizer.GetText(GridLocaleKeys.FilterValue))" @ref="AutoComplete" @key="Column?.Uid" Enabled="@GetClass(_stringIndex, StringDropDown!)" ID="@(($"strui-{Column?.Uid}"))" Query="@Parent!.Query" Autofill=enableAutoFill Placeholder="@(Localizer.GetText(GridLocaleKeys.EnterValue))" TItem="TContent" TValue="string" Value=@((string)Fvalue?.ToString()!) @attributes=autoCompleteAttributes>
+                                                <SfDataManager Headers=@filterDataManager?.Headers GraphQLAdaptorOptions=@filterDataManager?.GraphQLAdaptorOptions HttpClientInstance="@filterDataManager?.HttpClientInstance" Url=@filterDataManager?.Url Json="@Json" AdaptorInstance="@filterDataManager?.AdaptorInstance" Adaptor="@filterDataManager!.Adaptor" Offline="@filterDataManager.Offline">
+                                                    @filterDataManager?.ChildContent
+                                                </SfDataManager>
+                                                <AutoCompleteFieldSettings Value="@((Column?.IsForeignColumn() == true) ? Column?.ForeignKeyValue : Column?.Field)"></AutoCompleteFieldSettings>
+                                                <AutoCompleteEvents TItem="TContent" TValue="string" OnActionBegin="@BeginHandler" Created="@CreatedHandler" Filtering="@CustomFilterQuery" ValueChange="@OnStringFilterValueChanged"></AutoCompleteEvents>
+                                            </SfAutoComplete>
+                                        }
+                                    }
+                                }
+                            }
+                    </div>
+    </div>;
+}
+@if (ToolPanelMode)
+{
+<div id="@($"{Column?.Uid}-toolpanel-filter")" class="e-toolpanel-filter">
+    @filterMenuContent
+    <div class="e-toolpanel-filter-actions">
+        @if (ShowToolPanelApplyButton)
+        {
+            <SfButton Type="button" CssClass="e-primary e-flat" Content="@(Localizer!.GetText(GridLocaleKeys.FilterButton))"
+                      Disabled="@IsDateFilterInvalid" @onclick="@FilterBtnClick"></SfButton>
+        }
+        <SfButton Type="button" CssClass="e-flat e-toolpanel-filter-clear" Content="@(Localizer!.GetText(GridLocaleKeys.ClearButton))"
+                  @onclick="@ClearBtnClick"></SfButton>
+    </div>
+</div>
+}
+else
+{
 <div id="RefDialog" class="e-dlg-grid-element e-hide">
 @if (!Parent!.EnableAdaptiveUI || (Parent.EnableAdaptiveUI && !Parent.SyncfusionService.IsDeviceMode && Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile)) || (Parent.EnableAdaptiveUI && Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService.IsDeviceMode))
 {
@@ -370,3 +558,4 @@ else if (Parent.EnableAdaptiveUI && ( Parent.AdaptiveUIMode.Equals(AdaptiveMode.
     </SfDialog>
 }
 </div>
+}

@@ -349,6 +349,15 @@
             searchOpt = actionArgs.SearchOperator;
         }
 
+        if (Parent.EnableToolPanel && Parent.ToolPanelHostRef != null &&
+            !await Parent.ToolPanelHostRef.CloseAsync().ConfigureAwait(true))
+        {
+            Parent.RenderColumnChooser = false;
+            IsVisible = false;
+            await this.CCDialog?.HideAsync()!;
+            return;
+        }
+
         if (GridColumns?.Where(column => column.Visible == false && column.ShowInColumnChooser == true && column.Type != ColumnType.CheckBox)?.ToList()?.Count == GridColumns?.Where(column => column.ShowInColumnChooser && column.Type != ColumnType.CheckBox)?.ToList()?.Count)
         {
             IsOkButtonDisabled = true;

@@ -58,7 +58,7 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// Shared by <see cref="GroupGeneratorRows"/> and DOM virtualization. DOM virtualization passes <paramref name="footerAggregate"/>
         /// because each of its footer items stands for exactly one aggregate (and carries the group itself as data).
         /// </summary>
-        internal void AddGroupedDataRow(GroupedDataParams item, List<Row<object>> rows, Dictionary<string, GroupedDataItem>? captionRowMap, Dictionary<string, (Row<object> Row, Group<T> Data)>? captionRowsByUid, GridAggregate? footerAggregate = null)
+        internal void AddGroupedDataRow(GroupedDataParams item, List<Row<object>> rows, Dictionary<string, GroupedDataItem>? captionRowMap, Dictionary<string, (Row<object> Row, Group<T> Data)> captionRowsByUid, GridAggregate? footerAggregate = null)
         {
             if (Parent.GroupSettings!.Columns == null || Parent.GroupSettings.Columns.Length == 0)
             {

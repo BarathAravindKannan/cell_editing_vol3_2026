@@ -22,11 +22,17 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private DotNetObjectReference<GridJSInteropAdaptor<T>>? _dotnetRef { get; set; }
 
+        private readonly Dictionary<string, Func<int, int, int, Task>> _filterDialogScrollHandlers = new Dictionary<string, Func<int, int, int, Task>>();
+
         public DotNetObjectReference<GridJSInteropAdaptor<T>> Create() => DotNetObjectReference.Create<GridJSInteropAdaptor<T>>(this);
 
         public DotNetObjectReference<GridJSInteropAdaptor<T>> GetRef() => _dotnetRef ?? Create();
 
-        public void Dispose() => _dotnetRef?.Dispose();
+        public void Dispose()
+        {
+            _filterDialogScrollHandlers.Clear();
+            _dotnetRef?.Dispose();
+        }
 
         internal SfGrid<T> Parent { get; set; }
 
@@ -48,6 +54,40 @@ namespace Syncfusion.Blazor.Grids.Internal
             Parent = parent;
         }
 
+        #endregion
+
+        #region Filter Dialog Virtualization
+        internal void RegisterFilterDialogScrollHandler(string columnUid, Func<int, int, int, Task> handler)
+        {
+            _filterDialogScrollHandlers[columnUid] = handler;
+        }
+
+        internal void UnregisterFilterDialogScrollHandler(string columnUid, Func<int, int, int, Task> handler)
+        {
+            if (_filterDialogScrollHandlers.TryGetValue(columnUid, out var registeredHandler) && registeredHandler == handler)
+            {
+                _filterDialogScrollHandlers.Remove(columnUid);
+            }
+        }
+
+        /// <summary>
+        /// Handles JavaScript scroll updates for a virtualized filter checkbox list.
+        /// </summary>
+        /// <param name="columnUid">The unique identifier of the column whose filter list is scrolling.</param>
+        /// <param name="firstVisibleDataIndex">The index of the first visible data item.</param>
+        /// <param name="visibleCount">The number of visible items.</param>
+        /// <param name="rowHeight">The height of a list row in pixels.</param>
+        /// <returns>A task that represents the asynchronous filter-list update.</returns>
+        [JSInvokable]
+        public Task OnCheckboxListScrollAsync(string columnUid, int firstVisibleDataIndex, int visibleCount, int rowHeight)
+        {
+            if (_filterDialogScrollHandlers.TryGetValue(columnUid, out var handler))
+            {
+                return handler(firstVisibleDataIndex, visibleCount, rowHeight);
+            }
+
+            return Task.CompletedTask;
+        }
         #endregion
 
         #region Column Management & Configuration
@@ -745,11 +785,11 @@ namespace Syncfusion.Blazor.Grids.Internal
         }
 
         [JSInvokable]
-        public async Task SetDomVirtualDetailHeights(string[] uids, int[] heights)
+        public async Task SetDomVirtualRowHeights(string[] uids, double[] heights, int viewportHeight, int viewportWidth, long generation)
         {
             if (Parent.EnableDomVirtualization && Parent.DomVirtualModule != null && uids != null && heights != null)
             {
-                await Parent.DomVirtualModule.SetDetailHeightsAsync(uids, heights).ConfigureAwait(true);
+                await Parent.DomVirtualModule.SetRowHeightsAsync(uids, heights, viewportHeight, viewportWidth, generation).ConfigureAwait(true);
             }
         }
 

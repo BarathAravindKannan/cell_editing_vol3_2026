@@ -76,6 +76,15 @@ namespace Syncfusion.Blazor.Grids.Internal
         [Parameter]
         public GridColumn? Column { get; set; }
 
+        /// <summary>
+        /// Renders the filter menu as inline content in a Grid ToolPanel.
+        /// </summary>
+        [Parameter]
+        public bool ToolPanelMode { get; set; }
+
+        private bool ShowToolPanelApplyButton =>
+            Column?.FilterTemplate != null || Column?.IsGridForeignColumn == true;
+
         #endregion
 
         #region Component State Properties
@@ -320,11 +329,23 @@ namespace Syncfusion.Blazor.Grids.Internal
         }
 
         /// <summary>
+        /// Initializes the filter menu after its content is rendered.
+        /// </summary>
+        protected override async Task OnAfterRenderAsync(bool firstRender)
+        {
+            await base.OnAfterRenderAsync(firstRender).ConfigureAwait(true);
+            if (firstRender && ToolPanelMode)
+            {
+                await OpenFilterDialog().ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
         /// Determines whether the component should be rendered.
         /// </summary>
         protected override bool ShouldRender()
         {
-            return !this.Parent!.FilterModule!.IsCustomFilterApplied;
+            return ToolPanelMode || !this.Parent!.FilterModule!.IsCustomFilterApplied;
         }
 
         #endregion
@@ -341,7 +362,7 @@ namespace Syncfusion.Blazor.Grids.Internal
         private async void BeginHandler(ActionBeginEventArgs args)
         {
             args.EnableFullLookup = false;
-            if (Parent!.FilterSettings != null && Parent.FilterSettings.Columns?.Count > 0)
+            if (!ToolPanelMode && Parent!.FilterSettings != null && Parent.FilterSettings.Columns?.Count > 0)
             {
                 this.Parent.FilterModule!.IsCustomFilterApplied = true;
             }
@@ -350,16 +371,42 @@ namespace Syncfusion.Blazor.Grids.Internal
         private async Task CustomFilterQuery(Syncfusion.Blazor.DropDowns.FilteringEventArgs args)
         {
             inputValues = args.Text;
-            this.Parent!.FilterModule!.IsCustomFilterApplied = true;
+            if (!ToolPanelMode)
+            {
+                this.Parent!.FilterModule!.IsCustomFilterApplied = true;
+            }
             AutoComplete!.FilterOperator = StringOperatorDropDown?.Value!;
         }
 
+        private Task OnFilterOperatorChanged(Syncfusion.Blazor.DropDowns.ChangeEventArgs<string, object> args)
+        {
+            return ToolPanelMode && !ShowToolPanelApplyButton && HasToolPanelEditorValue()
+                ? FilterBtnClick()
+                : Task.CompletedTask;
+        }
+
+        private Task OnIntegerFilterValueChanged(Syncfusion.Blazor.Inputs.ChangeEventArgs<int?> args) =>
+            ApplyToolPanelFilterValueAsync(args.Value);
+
+        private Task OnLongFilterValueChanged(Syncfusion.Blazor.Inputs.ChangeEventArgs<long?> args) =>
+            ApplyToolPanelFilterValueAsync(args.Value);
+
+        private Task OnDoubleFilterValueChanged(Syncfusion.Blazor.Inputs.ChangeEventArgs<double?> args) =>
+            ApplyToolPanelFilterValueAsync(args.Value);
+
+        private Task OnBooleanFilterValueChanged(Syncfusion.Blazor.DropDowns.ChangeEventArgs<bool?, DropdownBoolean> args) =>
+            ApplyToolPanelFilterValueAsync(args.Value);
+
+        private Task OnStringFilterValueChanged(Syncfusion.Blazor.DropDowns.ChangeEventArgs<string, TContent> args) =>
+            ApplyToolPanelFilterValueAsync(args.Value);
+
         private async Task AutoCompleteDataBound(Syncfusion.Blazor.DropDowns.DataBoundEventArgs args)
         {
-            if (Parent!.FilterModule?.FilterIconColumn != null)
+            GridColumn? filterColumn = ToolPanelMode ? Column : Parent!.FilterModule?.FilterIconColumn;
+            if (filterColumn != null)
             {
-                var isComplex = Parent.FilterModule.FilterIconColumn?.Field?.Contains('.', StringComparison.Ordinal) == true;
-                if (Parent.IsRenderedFromTreeGrid || isComplex)
+                var isComplex = filterColumn.Field?.Contains('.', StringComparison.Ordinal) == true;
+                if (Parent!.IsRenderedFromTreeGrid || isComplex)
                 {
                     if (!AutoComplete!.ListData!.Any())
                     {
@@ -380,9 +427,13 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private async Task CreatedHandler(Object args)
         {
-            if ((Parent!.FilterSettings!.Columns != null && Parent.FilterSettings.Columns.Count > 0 && Parent.EnablePersistence) || (Parent.FilterSettings.Columns != null && Parent.FilterSettings.Columns.Count > 0))
+            var filterColumns = Parent!.FilterSettings?.Columns;
+            var filterColumn = ToolPanelMode
+                ? filterColumns?.FirstOrDefault(item => item.Uid == Column?.Uid)
+                : (filterColumns != null && filterColumns.Count > 0 ? filterColumns[0] : null);
+            if (filterColumn != null)
             {
-                var actualValue = Parent.FilterSettings.Columns[0]?.ActualValue;
+                var actualValue = filterColumn.ActualValue;
                 menuFilterValue = actualValue != null ? actualValue.ToString()! : null!;
             }
             await CustomFilterValueMaintain().ConfigureAwait(true);
@@ -487,10 +538,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                 var splits = this.Column?.Field?.Split(".");
                 var item = Activator.CreateInstance<TContent>()!;
                 bool treegridInstance = (splits?.Contains("DataItem") == true);
-                dynamic data = Activator.CreateInstance<TContent>()!;
+                object data = Activator.CreateInstance<TContent>()!;
                 string column = splits?.Length > 1 ? splits[splits.Length - 1] : this.Column?.Field!;
-                dynamic treeComplexData = Activator.CreateInstance<TContent>()!;
-                dynamic complexData = Activator.CreateInstance<TContent>()!;
+                object treeComplexData = Activator.CreateInstance<TContent>()!;
+                object complexData = Activator.CreateInstance<TContent>()!;
                 if (splits?.Length > 1)
                 {
                     string complexColumn = splits[splits.Length - 2];
@@ -499,26 +550,26 @@ namespace Syncfusion.Blazor.Grids.Internal
                     {
                         var propInfo = item?.GetType()?.GetProperty(!string.IsNullOrEmpty(treeComplexColumn) ? treeComplexColumn : complexColumn);
                         data = ReflectionExtension.TryCreateInstance(propInfo?.PropertyType!);
-                        treeComplexData = CloneUtils.Clone(data, propInfo?.GetType());
+                        treeComplexData = CloneUtils.Clone(data, propInfo?.GetType()!);
                     }
                     if (data is DynamicObject)
                     {
                         if (!treegridInstance)
                         {
-                            ReflectionExtension.SetValueToDynamicObject(data, column, filterValue);
-                            ReflectionExtension.SetValueToDynamicObject(complexData, complexColumn, data);
+                            ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, column, filterValue);
+                            ReflectionExtension.SetValueToDynamicObject((DynamicObject)complexData, complexColumn, data);
                         }
                         else
                         {
                             if (!string.IsNullOrEmpty(treeComplexColumn))
                             {
-                                ReflectionExtension.SetValueToDynamicObject(treeComplexData, column, filterValue);
-                                ReflectionExtension.SetValueToDynamicObject(data, complexColumn, treeComplexData);
+                                ReflectionExtension.SetValueToDynamicObject((DynamicObject)treeComplexData, column, filterValue);
+                                ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, complexColumn, treeComplexData);
                                 ReflectionExtension.SetValue(complexData, treeComplexColumn, data);
                             }
                             else
                             {
-                                ReflectionExtension.SetValueToDynamicObject(data, column, filterValue);
+                                ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, column, filterValue);
                                 ReflectionExtension.SetValue(complexData, complexColumn, data);
                             }
                         }
@@ -554,15 +605,15 @@ namespace Syncfusion.Blazor.Grids.Internal
                             var prop = tempObj?.GetType()?.GetProperty(complexColumn);
                             treeComplexData = ReflectionExtension.TryCreateInstance(prop?.PropertyType!);
                             ReflectionExtension.SetValue(treeComplexData, column, filterValue);
-                            ReflectionExtension.SetValue(tempObj, complexColumn, treeComplexData);
-                            ReflectionExtension.SetValue(complexData, treeComplexColumn, tempObj);
+                            ReflectionExtension.SetValue(tempObj!, complexColumn, treeComplexData);
+                            ReflectionExtension.SetValue(complexData, treeComplexColumn, tempObj!);
                         }
                         else
                         {
                             var propInfo = item?.GetType()?.GetProperty(splits[splits.Length - 2]);
                             var tempObj = ReflectionExtension.TryCreateInstance(propInfo?.PropertyType!);
                             tempObj?.GetType()?.GetProperty(column)?.SetValue(tempObj, filterValue);
-                            ReflectionExtension.SetValue(complexData, complexColumn, tempObj);
+                            ReflectionExtension.SetValue(complexData, complexColumn, tempObj!);
                         }
                     }
                     item = (TContent)complexData;
@@ -571,7 +622,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                 {
                     if (data is DynamicObject)
                     {
-                        ReflectionExtension.SetValueToDynamicObject(data, column, filterValue);
+                        ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, column, filterValue);
                     }
                     else if (data is ExpandoObject)
                     {
@@ -643,7 +694,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
 
             StateHasChanged();
-            await (this.MenuDialog?.ShowAsync()!).ConfigureAwait(true);
+            if (!ToolPanelMode)
+            {
+                await (this.MenuDialog?.ShowAsync()!).ConfigureAwait(true);
+            }
             var CompleteArgs = new ActionEventArgs<TContent>() { RequestType = Grids.Action.FilterAfterOpen, Cancel = false, ColumnName = this.Column?.Field ?? string.Empty, Parent = Parent! };
 
             if (Parent != null && Parent.IsRenderedFromTreeGrid)
@@ -658,7 +712,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                 else
                     await SfBaseUtils.InvokeEvent<FilterDialogOpenedEventArgs>(Parent.GridEvents?.FilterDialogOpened!, dialogOpenedArgs).ConfigureAwait(true);
             }
-            if (Parent != null && Parent.FilterModule != null)
+            if (!ToolPanelMode && Parent != null && Parent.FilterModule != null)
             {
                 Parent.FilterModule.FilterIconIsClicked = true;
             }
@@ -668,7 +722,7 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private void EventCancelingOperation()
         {
-            if (Parent != null && Parent.FilterModule != null)
+            if (!ToolPanelMode && Parent != null && Parent.FilterModule != null)
 			{
                 this.Parent.FilterModule.FilterIconIsClicked = false;
 				// CRITICAL: Reset toggle state to prevent stale OpenFilterColumnUid
@@ -678,7 +732,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                     this.Parent.FilterModule.ResetColumnDialogState(Column.Uid);
                 }
 			}
-            this.Parent!.EventAggregator.Trigger("FilterComponentUpdate", null!);
+            if (!ToolPanelMode)
+            {
+                this.Parent!.EventAggregator.Trigger("FilterComponentUpdate", null!);
+            }
             return;
         }
 
@@ -758,17 +815,29 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// <summary>
         /// Clears the invalid state when a date picker supplies a parsed value.
         /// </summary>
-        private async Task OnPickerValueChanged(DateTime? value) => await ClearInvalidIfValuePresent(value).ConfigureAwait(true);
+        private async Task OnPickerValueChanged(DateTime? value)
+        {
+            await ClearInvalidIfValuePresent(value).ConfigureAwait(true);
+            await ApplyToolPanelFilterFromEditorAsync(value).ConfigureAwait(true);
+        }
 
         /// <summary>
         /// Clears the invalid state when a date-only picker supplies a parsed value.
         /// </summary>
-        private async Task OnPickerValueChanged(DateOnly? value) => await ClearInvalidIfValuePresent(value).ConfigureAwait(true);
+        private async Task OnPickerValueChanged(DateOnly? value)
+        {
+            await ClearInvalidIfValuePresent(value).ConfigureAwait(true);
+            await ApplyToolPanelFilterFromEditorAsync(value).ConfigureAwait(true);
+        }
 
         /// <summary>
         /// Clears the invalid state when a time-only picker supplies a parsed value.
         /// </summary>
-        private async Task OnPickerValueChanged(TimeOnly? value) => await ClearInvalidIfValuePresent(value).ConfigureAwait(true);
+        private async Task OnPickerValueChanged(TimeOnly? value)
+        {
+            await ClearInvalidIfValuePresent(value).ConfigureAwait(true);
+            await ApplyToolPanelFilterFromEditorAsync(value).ConfigureAwait(true);
+        }
 
         /// <summary>
         /// Clears the invalid state when the picker yields a valid value.
@@ -788,6 +857,90 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         #region Filter Value Extraction
 
+        private async Task ApplyToolPanelFilterValueAsync(object? value)
+        {
+            if (!ToolPanelMode || Column?.Field == null)
+            {
+                return;
+            }
+
+            string filterOperator = GetColumnFilterOperator() ?? string.Empty;
+            if (IsNullOrEmptyOperator(filterOperator))
+            {
+                await FilterBtnClick().ConfigureAwait(true);
+                return;
+            }
+
+            if (value == null || value is string text && string.IsNullOrEmpty(text))
+            {
+                if (Parent!.FilterSettings?.Columns?.Any(filter => filter.Uid == Column.Uid) == true)
+                {
+                    await ClearBtnClick().ConfigureAwait(true);
+                }
+
+                return;
+            }
+
+            await Parent!.FilterModule!.FilterByColumn(
+                Column.Field,
+                Filter<TContent>.GetOperator(filterOperator),
+                value,
+                null!,
+                Parent.FilterSettings!.EnableCaseSensitivity,
+                Parent.FilterSettings.IgnoreAccent,
+                null!,
+                null!,
+                Column.Uid).ConfigureAwait(true);
+        }
+
+        private async Task ApplyToolPanelFilterFromEditorAsync(object? value)
+        {
+            if (!ToolPanelMode || IsDateFilterInvalid)
+            {
+                return;
+            }
+
+            if (value == null)
+            {
+                await ApplyToolPanelFilterValueAsync(null).ConfigureAwait(true);
+                return;
+            }
+
+            if (!HasToolPanelEditorValue())
+            {
+                return;
+            }
+
+            await FilterBtnClick().ConfigureAwait(true);
+        }
+
+        private bool HasToolPanelEditorValue()
+        {
+            if (Column?.FilterTemplate != null && ModelInstance != null)
+            {
+                object? templateValue = ModelInstance.GetType().GetProperty("Value")?.GetValue(ModelInstance);
+                return templateValue != null && (templateValue is not string text || !string.IsNullOrEmpty(text));
+            }
+
+            if (IsNullOrEmptyOperator(GetColumnFilterOperator() ?? string.Empty))
+            {
+                return true;
+            }
+
+            return Column?.Type switch
+            {
+                ColumnType.Integer or ColumnType.Double or ColumnType.Long or ColumnType.Decimal =>
+                    NumericValueasInt?.Value != null || NumericValueasLong?.Value != null || NumericValueasDouble?.Value != null,
+                ColumnType.Date => DatePicker?.Value != null,
+                ColumnType.DateOnly => DateOnlyPicker?.Value != null,
+                ColumnType.TimeOnly => TimeOnlyPicker?.Value != null,
+                ColumnType.DateTime => DateTimePicker?.Value != null,
+                ColumnType.Boolean => BoolDropDown?.Value != null,
+                ColumnType.String => !string.IsNullOrEmpty(model?.FilterValue ?? AutoComplete?.Value),
+                _ => false
+            };
+        }
+
         private async Task FilterBtnClick()
         {
             if (IsCurrentDateValueInvalid())
@@ -803,7 +956,10 @@ namespace Syncfusion.Blazor.Grids.Internal
 
             object value = "";
             var filterOperator = "";
-            this.Parent!.FilterModule!.IsCustomFilterApplied = false;
+            if (!ToolPanelMode)
+            {
+                this.Parent!.FilterModule!.IsCustomFilterApplied = false;
+            }
             if (Column?.FilterTemplate != null && ModelInstance != null)
             {
                 value = ModelInstance.GetType()?.GetProperty("Value")?.GetValue(ModelInstance)!;
@@ -869,46 +1025,48 @@ namespace Syncfusion.Blazor.Grids.Internal
                         break;
                 }
             }
-            if (!Parent!.EnableAdaptiveUI || (Parent.EnableAdaptiveUI && (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile) && !Parent.SyncfusionService.IsDeviceMode) || (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService.IsDeviceMode)))
+            if (!ToolPanelMode)
             {
+                if (!Parent!.EnableAdaptiveUI || (Parent.EnableAdaptiveUI && (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile) && !Parent.SyncfusionService.IsDeviceMode) || (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService.IsDeviceMode)))
+                {
              #if NET10_0_OR_GREATER
-                if (AutoComplete != null)
+                    if (AutoComplete != null)
                     {
                         await AutoComplete.DisposeAsync().ConfigureAwait(true);
                     }
             #else
-                AutoComplete?.Dispose();
+                    AutoComplete?.Dispose();
             #endif
 
-                if ((Column?.IsForeignColumn() == true) && (Column?.IsGridForeignColumn == true))
-                {
-                    Column?.AutoCompleteDispose();
+                    if ((Column?.IsForeignColumn() == true) && (Column?.IsGridForeignColumn == true))
+                    {
+                        Column?.AutoCompleteDispose();
+                    }
+                    await (this.MenuDialog?.HideAsync()!).ConfigureAwait(true);
                 }
-                await (this.MenuDialog?.HideAsync()!).ConfigureAwait(true);
-            }
-
-            else
-            {
-                await (this.MenuAdaptiveDialog?.HideAsync()!).ConfigureAwait(true);
-                Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
-            }
-            if (Parent.ColumnMenuInstance != null)
-            {
+                else
+                {
+                    await (this.MenuAdaptiveDialog?.HideAsync()!).ConfigureAwait(true);
+                    Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
+                }
+                if (Parent.ColumnMenuInstance != null)
+                {
 #pragma warning disable BL0005
-                Parent.ColumnMenuInstance.CssClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
+                    Parent.ColumnMenuInstance.CssClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
 #pragma warning restore BL0005
-                Parent.ColumnMenuClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
-                Parent.IsColumnMenuFilter = false;
-                Parent.ColumnMenuInstance?.Close();
-            }
-            if (this.Parent != null && this.Parent.FilterModule != null)
-            {
+                    Parent.ColumnMenuClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
+                    Parent.IsColumnMenuFilter = false;
+                    Parent.ColumnMenuInstance?.Close();
+                }
+                if (this.Parent != null && this.Parent.FilterModule != null)
+                {
 				// CRITICAL FIX: Reset toggle state BEFORE setting FilterIconIsClicked to false
                 // If we don't do this here, the parent component will destroy FilterMenuRenderer
                 // before Closed() event fires, preventing proper state cleanup.
-                this.Parent.FilterModule.ResetColumnDialogState(Column!.Uid);
-                this.Parent.FilterModule.FilterIconColumn = null!;
-                this.Parent.FilterModule.FilterIconIsClicked = false;
+                    this.Parent.FilterModule.ResetColumnDialogState(Column!.Uid);
+                    this.Parent.FilterModule.FilterIconColumn = null!;
+                    this.Parent.FilterModule.FilterIconIsClicked = false;
+                }
             }
 
             await Parent!.FilterModule!.FilterByColumn(Column?.Field ?? string.Empty, Filter<TContent>.GetOperator(filterOperator ?? string.Empty), value!, null!, Parent.FilterSettings!.EnableCaseSensitivity, Parent.FilterSettings.IgnoreAccent, null!, null!, Column?.Uid).ConfigureAwait(true);
@@ -1015,30 +1173,39 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private async Task ClearBtnClick()
         {
-            this.Parent!.FilterModule!.IsCustomFilterApplied = false;
+            if (!ToolPanelMode)
+            {
+                this.Parent!.FilterModule!.IsCustomFilterApplied = false;
+            }
             model = null!;
-            if (!Parent!.EnableAdaptiveUI || (Parent.EnableAdaptiveUI && (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile) && !Parent.SyncfusionService.IsDeviceMode) || (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService.IsDeviceMode)))
+            if (!ToolPanelMode)
             {
-                await (this.MenuDialog?.HideAsync()!).ConfigureAwait(true);
-            }
-            else
-            {
-                await (this.MenuAdaptiveDialog?.HideAsync()!).ConfigureAwait(true);
-                Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
-            }
-            if (Parent.ColumnMenuInstance != null)
-            {
+                if (!Parent!.EnableAdaptiveUI || (Parent.EnableAdaptiveUI && (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile) && !Parent.SyncfusionService.IsDeviceMode) || (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService.IsDeviceMode)))
+                {
+                    await (this.MenuDialog?.HideAsync()!).ConfigureAwait(true);
+                }
+                else
+                {
+                    await (this.MenuAdaptiveDialog?.HideAsync()!).ConfigureAwait(true);
+                    Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
+                }
+                if (Parent.ColumnMenuInstance != null)
+                {
 #pragma warning disable BL0005
-                Parent.ColumnMenuInstance.CssClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
+                    Parent.ColumnMenuInstance.CssClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
 #pragma warning restore BL0005
-                Parent.ColumnMenuClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
-                Parent.IsColumnMenuFilter = false;
-                Parent.ColumnMenuInstance.Close();
+                    Parent.ColumnMenuClass = $"e-hide-menu e-{Parent.ID}-column-menu e-grid-column-menu e-grid-menu";
+                    Parent.IsColumnMenuFilter = false;
+                    Parent.ColumnMenuInstance.Close();
+                }
             }
             if (this.Parent != null && this.Parent.FilterModule != null)
             {
-                this.Parent.FilterModule.FilterIconColumn = null!;
-                this.Parent.FilterModule.FilterIconIsClicked = false;
+                if (!ToolPanelMode)
+                {
+                    this.Parent.FilterModule.FilterIconColumn = null!;
+                    this.Parent.FilterModule.FilterIconIsClicked = false;
+                }
                 await Parent.FilterModule.RemoveFilterColumnByField(this.Column?.Field ?? string.Empty, this.Column?.Uid ?? string.Empty).ConfigureAwait(true);
             }
         }

@@ -54,6 +54,12 @@ namespace Syncfusion.Blazor.Grids.Internal
         [Parameter]
         public GridColumn? Column { get; set; }
 
+        /// <summary>
+        /// Renders the filter checkbox list inline in a Grid ToolPanel.
+        /// </summary>
+        [Parameter]
+        public bool ToolPanelMode { get; set; }
+
         private object? InputValue { get; set; }
 
         private bool SelectAllChk { get; set; }
@@ -123,14 +129,8 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// </summary>
         private bool _isDialogToggledClosed { get; set; }
 
-        // ----- On-demand loading (BLZ-FILT-007..019) -----
-        // Private state for chunked loading of the checkbox value list inside
-        // FilterType.Excel / FilterType.CheckBox dialogs. These fields are
-        // owned by the renderer (per-dialog lifetime) and reset on each
-        // OpenFilterDialog via CancelChunkRequestAsync → fresh _chunkCts.
         private int _loadedDistinctCount { get; set; }
         private int _nextSourceOffset { get; set; }
-        private int _initialDistinctCount { get; set; }
         private int _chunkSize { get; set; } = 50;
         private int _virtualWindowStart { get; set; }
         private int _virtualWindowEnd { get; set; }
@@ -138,30 +138,30 @@ namespace Syncfusion.Blazor.Grids.Internal
         private int _virtualFirstVisibleIndex { get; set; }
         private int _virtualVisibleCount { get; set; } = 10;
         private bool _isLoadingNextChunk { get; set; }
+        private static readonly IReadOnlyDictionary<string, object> EmptyCheckboxListVirtualizationAttributes = new Dictionary<string, object>();
         private CancellationTokenSource? _chunkCts { get; set; }
         private int _chunkGeneration { get; set; }
-        private bool _scrollListenerBound { get; set; }
         private List<object>? _customCheckboxDataSource { get; set; }
         private List<object>? _customSearchCheckboxDataSource { get; set; }
         private int _legacyFilterChoiceCount { get; set; }
         private bool _lastChunkedLoadingActive { get; set; }
         private bool _bindChunkListenerAfterRender { get; set; }
-        private int _announceToken { get; set; }
-        // Client-side dedup window across server-paged chunks: a column value
-        // that appears in chunk 0 and chunk 1 (e.g. "US") would otherwise
-        // show twice. We keep the first occurrence and drop later ones
-        // (Option B from the design discussion). Per-dialog lifetime; reset
-        // on each OpenFilterDialog via ResolveChunkSizeForDialog.
+        private bool _hasAnnouncedLoadedCount { get; set; }
         private HashSet<string> _seenDistinctKeys { get; set; } = new HashSet<string>(StringComparer.Ordinal);
-        // True while the server still has more rows to page through. With
-        // server paging, CheckboxListData only holds the current page so the
-        // chunk-end guard (_loadedDistinctCount >= CheckboxListData.Count())
-        // no longer reflects end-of-data — we set this from the page size
-        // and (when available) the DataResult.Count total.
         private bool _hasMoreChunks { get; set; } = true;
 
-        // NEW: Throttle scroll events to prevent infinite triggering during momentum scroll
-        // Track the last index that triggered a load to prevent re-triggering for the same position
+        private object? _toolPanelDataSourceSnapshot;
+        private object? _toolPanelViewDataSnapshot;
+        private object? _toolPanelForeignDataSnapshot;
+        private string? _toolPanelColumnUidSnapshot;
+        private string _toolPanelFilterSnapshot = string.Empty;
+        private bool _toolPanelSnapshotInitialized;
+
+        private bool? _selectAllOverride { get; set; }
+        private Task? _activeChunkLoadTask { get; set; }
+
+        // Throttle scroll events to prevent infinite triggering during momentum scroll.
+        // Track the last index that triggered a load to prevent re-triggering for the same position.
         private int _lastTriggeredChunkIndex { get; set; } = -1;
 
         private const int DefaultFilterDialogChunkSize = 50;
@@ -260,8 +260,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             Localizer = Parent!.Localizer;
             CheckedData?.Clear();
             _lastChunkedLoadingActive = IsChunkedLoadingActive();
-            Parent.EventAggregator.Add("CloseAdaptiveCheckBoxDialog", CloseCheckboxDialog);
-            Parent.EventAggregator.Add("OpenAdaptiveCheckBoxDialog", OpenCheckboxDialog);
+            if (!ToolPanelMode)
+            {
+                Parent.EventAggregator.Add("CloseAdaptiveCheckBoxDialog", CloseCheckboxDialog);
+                Parent.EventAggregator.Add("OpenAdaptiveCheckBoxDialog", OpenCheckboxDialog);
+            }
         }
 
         /// <inheritdoc />
@@ -269,23 +272,31 @@ namespace Syncfusion.Blazor.Grids.Internal
         {
             await base.OnParametersSetAsync().ConfigureAwait(true);
 
+            if (ToolPanelMode)
+            {
+                await OnToolPanelParametersSetAsync().ConfigureAwait(true);
+                return;
+            }
+
             var chunkedLoadingActive = IsChunkedLoadingActive();
+
             if (chunkedLoadingActive == _lastChunkedLoadingActive)
             {
                 return;
             }
 
-            _lastChunkedLoadingActive = chunkedLoadingActive;
+            _lastChunkedLoadingActive = IsChunkedLoadingActive();
             if (Parent?.FilterModule == null || Column == null ||
                 !Parent.FilterModule.IsFilterDialogOpen(Column.Uid))
             {
                 return;
             }
 
-            if (!chunkedLoadingActive)
+            if (!IsChunkedLoadingActive())
             {
                 var legacyCustomData = _customCheckboxDataSource;
                 await CancelChunkRequestAsync().ConfigureAwait(true);
+                _selectAllOverride = null;
                 FilterChoiceCount = _legacyFilterChoiceCount;
                 await UpdateDataSource(false, legacyCustomData).ConfigureAwait(true);
                 await InvokeAsync(StateHasChanged).ConfigureAwait(true);
@@ -295,13 +306,20 @@ namespace Syncfusion.Blazor.Grids.Internal
             _legacyFilterChoiceCount = FilterChoiceCount;
             _customCheckboxDataSource = CheckboxListData?.ToList();
             _chunkCts = new CancellationTokenSource();
+            var chunkToken = _chunkCts.Token;
             ResolveChunkSizeForDialog();
             FilterChoiceCount = _chunkSize;
             CheckedData.Clear();
             FilteredData.Clear();
             CheckboxListData = null;
-            await UpdateDataSource(false, _customCheckboxDataSource, _chunkSize).ConfigureAwait(true);
-            await LoadInitialChunkAsync(_chunkCts.Token).ConfigureAwait(true);
+            try
+            {
+                await UpdateDataSource(false, _customCheckboxDataSource, _chunkSize, cancellationToken: chunkToken).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (chunkToken.IsCancellationRequested)
+            {
+                return;
+            }
             _bindChunkListenerAfterRender = true;
         }
 
@@ -309,6 +327,10 @@ namespace Syncfusion.Blazor.Grids.Internal
         protected override async Task OnAfterRenderAsync(bool firstRender)
         {
             await base.OnAfterRenderAsync(firstRender).ConfigureAwait(true);
+            if (firstRender && ToolPanelMode)
+            {
+                await OpenFilterDialog().ConfigureAwait(true);
+            }
             if (!_bindChunkListenerAfterRender)
             {
                 return;
@@ -327,12 +349,24 @@ namespace Syncfusion.Blazor.Grids.Internal
         }
         private async Task FilterBtnClick()
         {
-            if(Parent!.FilterModule != null)
+            if (!ToolPanelMode && Parent!.FilterModule != null)
             {
                 Parent.FilterModule.ExcelDialog = true;
-            }      
+            }
+            var canMergeChunkedSelection = IsChunkedLoadingActive() &&
+                !IsCurrentSelectionChecked &&
+                CanMergeChunkedSelection();
+            if (IsChunkedLoadingActive() && !canMergeChunkedSelection)
+            {
+                var chunkToken = _chunkCts?.Token ?? CancellationToken.None;
+                if (!await LoadRemainingChunksAsync(chunkToken).ConfigureAwait(true))
+                {
+                    return;
+                }
+            }
+            var selectAllOverride = _selectAllOverride;
             var CheckedCount = GetCheckedDataCount();
-            if(Parent.FilterModule != null)
+            if (!ToolPanelMode && Parent!.FilterModule != null)
             {
                 // CRITICAL FIX: Reset toggle state BEFORE setting FilterIconIsClicked to false
                 // and BEFORE hiding the dialog. If we don't do this here, the parent component
@@ -341,22 +375,34 @@ namespace Syncfusion.Blazor.Grids.Internal
                 Parent.FilterModule.ResetColumnDialogState(Column!.Uid);
                 Parent.FilterModule.FilterIconIsClicked = false;
             }          
-            if (!Parent.EnableAdaptiveUI)
+            if (!ToolPanelMode && !Parent!.EnableAdaptiveUI)
             {
                 await (ExcelDialog?.HideAsync()!).ConfigureAwait(true);
             }
-            else
+            else if (!ToolPanelMode)
             {
                 IsBackButtonTriggered = true;
-                Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
+                Parent!.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
                 Parent.EventAggregator.Trigger("CloseColumnMenuAdaptiveDialog", null!);
             }
-            if( Parent.SelectionModule != null &&!string.IsNullOrEmpty(Parent.SelectionModule.IsSelectFilteredField))
+            if( Parent!.SelectionModule != null &&!string.IsNullOrEmpty(Parent.SelectionModule.IsSelectFilteredField))
             {
                 Parent.SelectionModule.IsSelectFilteredField = string.Empty;
                 Parent.SelectionModule.IsHeaderCheckboxChecked = false;
             }
-            if (CheckedCount == FilteredData?.Count && Parent.FilterModule != null)
+            if (canMergeChunkedSelection)
+            {
+                await GenerateChunkedSelectionPredicateAsync(selectAllOverride).ConfigureAwait(true);
+                if (predicateModels.Count > 0)
+                {
+                    await Parent.ModelChanged(new ActionEventArgs<TContent>() { Columns = predicateModels, CurrentFilteringColumn = Column!.Field, RequestType = Grids.Action.Filtering }, requestType: "Filtering", eventArgs: new FilteringEventArgs() { FilterPredicates = predicateModels, ColumnName = Column.Field }).ConfigureAwait(true);
+                }
+                else if (Parent.FilterModule != null)
+                {
+                    await Parent.FilterModule.RemoveFilterColumnByField(Column?.Field!).ConfigureAwait(true);
+                }
+            }
+            else if (CheckedCount == FilteredData?.Count && Parent.FilterModule != null)
             {
                 await Parent.FilterModule.RemoveFilterColumnByField(Column?.Field!).ConfigureAwait(true);
             }
@@ -376,12 +422,252 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
             }
 
-            if (Parent.ColumnMenuInstance != null && Parent.FilterModule != null)
+            if (!ToolPanelMode && Parent.ColumnMenuInstance != null && Parent.FilterModule != null)
             {
                 Parent.FilterModule.HideColumnMenuPopup();
             }
 
-            Parent.FilterModule!.ExcelDialog = false;
+            if (!ToolPanelMode)
+            {
+                Parent.FilterModule!.ExcelDialog = false;
+            }
+            else
+            {
+                await RefreshToolPanelDataAsync().ConfigureAwait(true);
+            }
+        }
+
+        private async Task OnToolPanelParametersSetAsync()
+        {
+            var chunkedLoadingActive = IsChunkedLoadingActive();
+            bool chunkedLoadingChanged = chunkedLoadingActive != _lastChunkedLoadingActive;
+            if (!_toolPanelSnapshotInitialized)
+            {
+                CaptureToolPanelSnapshot();
+            }
+            else if (chunkedLoadingChanged || HasToolPanelDataChanged())
+            {
+                _lastChunkedLoadingActive = chunkedLoadingActive;
+                await RefreshToolPanelDataAsync().ConfigureAwait(true);
+            }
+        }
+
+        private async Task RefreshToolPanelDataAsync()
+        {
+            if (!ToolPanelMode)
+            {
+                return;
+            }
+            if (IsChunkedLoadingActive())
+            {
+                await CancelChunkRequestAsync().ConfigureAwait(true);
+                _chunkCts = new CancellationTokenSource();
+                ResolveChunkSizeForDialog(FilterChoiceCount);
+                FilterChoiceCount = _chunkSize;
+                CheckboxListData = null;
+                FilteredData.Clear();
+            }
+            await UpdateDataSource(false, null, IsChunkedLoadingActive() ? _chunkSize : FilterChoiceCount).ConfigureAwait(true);
+            if (IsChunkedLoadingActive())
+            {
+                _bindChunkListenerAfterRender = true;
+            }
+            await InvokeAsync(StateHasChanged).ConfigureAwait(true);
+            CaptureToolPanelSnapshot();
+        }
+
+        private bool HasToolPanelDataChanged()
+        {
+            return !ReferenceEquals(_toolPanelDataSourceSnapshot, Parent?.DataSource) ||
+                !ReferenceEquals(_toolPanelViewDataSnapshot, Parent?.CurrentViewData) ||
+                !ReferenceEquals(_toolPanelForeignDataSnapshot, Column?.DataManager?.Json) ||
+                _toolPanelColumnUidSnapshot != Column?.Uid ||
+                _toolPanelFilterSnapshot != GetToolPanelFilterSnapshot();
+        }
+
+        private string GetToolPanelFilterSnapshot()
+        {
+            string? foreignKeyValue = Column?.ForeignKeyValue;
+            var filters = Parent?.FilterSettings?.Columns?
+                .Where(filter => filter.Uid == Column?.Uid || filter.Field == Column?.Field ||
+                    !string.IsNullOrEmpty(foreignKeyValue) && filter.Field == foreignKeyValue)
+                .Select(filter => $"{filter.Field}\u001f{filter.Operator}\u001f{filter.Predicate}\u001f{filter.Value?.GetType().FullName}\u001f{filter.Value}\u001f{filter.MatchCase}\u001f{filter.IgnoreAccent}");
+            return string.Join("\u001e", filters ?? Enumerable.Empty<string>());
+        }
+
+        private void CaptureToolPanelSnapshot()
+        {
+            _toolPanelDataSourceSnapshot = Parent?.DataSource;
+            _toolPanelViewDataSnapshot = Parent?.CurrentViewData;
+            _toolPanelForeignDataSnapshot = Column?.DataManager?.Json;
+            _toolPanelColumnUidSnapshot = Column?.Uid;
+            _toolPanelFilterSnapshot = GetToolPanelFilterSnapshot();
+            _toolPanelSnapshotInitialized = true;
+        }
+
+        private bool CanMergeChunkedSelection()
+        {
+            if (_selectAllOverride.HasValue)
+            {
+                return true;
+            }
+
+            var existing = Parent?.FilterSettings?.Columns?
+                .Where(filter => filter.Uid == Column?.Uid)
+                .ToList();
+            return existing == null || existing.Count == 0 ||
+                existing.All(filter => filter.Operator == Operator.Equal) ||
+                existing.All(filter => filter.Operator == Operator.NotEqual);
+        }
+
+        private async Task<bool> LoadRemainingChunksAsync(CancellationToken cancellationToken)
+        {
+            while (_hasMoreChunks && !cancellationToken.IsCancellationRequested)
+            {
+                var previousOffset = _nextSourceOffset;
+                await LoadNextChunkAsync(cancellationToken).ConfigureAwait(true);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                if (_nextSourceOffset <= previousOffset)
+                {
+                    break;
+                }
+            }
+
+            return !cancellationToken.IsCancellationRequested && !_hasMoreChunks;
+        }
+
+        private async Task GenerateChunkedSelectionPredicateAsync(bool? selectAllOverride)
+        {
+            var column = Column!;
+            var settings = Parent!.FilterSettings!;
+            var existing = settings.Columns?
+                .Where(filter => filter.Uid == column.Uid)
+                .ToList() ?? new List<GridFilterColumn>();
+            var loaded = CheckedData.Values.OfType<CheckBoxModel>().ToList();
+            var includeValues = selectAllOverride == false ||
+                (!selectAllOverride.HasValue && existing.Any(filter => filter.Operator == Operator.Equal));
+            var values = new List<object?>();
+            var valueSet = new FilterValueSet();
+
+            if (!selectAllOverride.HasValue)
+            {
+                var loadedValues = new FilterValueSet();
+                foreach (var item in loaded)
+                {
+                    loadedValues.Add(item.Value);
+                }
+
+                foreach (var filter in existing)
+                {
+                    if (!loadedValues.Contains(filter.Value))
+                    {
+                        if (valueSet.Add(filter.Value))
+                        {
+                            values.Add(filter.Value);
+                        }
+                    }
+                }
+            }
+
+            foreach (var item in loaded)
+            {
+                if (includeValues ? item.isChecked : !item.isChecked)
+                {
+                    if (valueSet.Add(item.Value))
+                    {
+                        values.Add(item.Value);
+                    }
+                }
+            }
+
+            RemoveExistingPredicate();
+            predicateModels.Clear();
+            var operatorName = includeValues ? "equal" : "notequal";
+            var filterOperator = Filter<TContent>.GetOperator(operatorName);
+            var predicate = includeValues ? "or" : "and";
+#pragma warning disable BL0005
+            settings.Columns ??= new List<GridFilterColumn>();
+#pragma warning restore BL0005
+            foreach (var value in values)
+            {
+                if (IsBlankFilterValue(value))
+                {
+                    NullValueFiltering(operatorName, column.ValueType!);
+                    continue;
+                }
+
+                using var filterColumn = new GridFilterColumn()
+                {
+#pragma warning disable BL0005
+                    Field = column.IsForeignColumn() == true ? column.ForeignKeyValue! : column.Field!,
+                    Operator = filterOperator,
+                    Value = value,
+                    MatchCase = true,
+                    IgnoreAccent = settings.IgnoreAccent,
+                    Uid = column.Uid!,
+                    Predicate = predicate,
+                    ColumnType = Filter<TContent>.GetColumnType(column.Type)!
+#pragma warning restore BL0005
+                };
+                settings.Columns!.Add(filterColumn);
+                predicateModels.Add(new PredicateModel<object>()
+                {
+                    Field = column.IsForeignColumn() == true ? column.ForeignKeyValue! : column.Field!,
+                    Operator = filterOperator,
+                    Value = value!,
+                    MatchCase = true,
+                    IgnoreAccent = settings.IgnoreAccent,
+                    Uid = column.Uid!,
+                    Predicate = predicate
+                });
+            }
+
+            await settings.UpdateProperties("Columns", settings.Columns!).ConfigureAwait(true);
+        }
+
+        private sealed class FilterValueSet
+        {
+            private readonly HashSet<object?> _values = new HashSet<object?>();
+            private readonly HashSet<string> _stringValues = new HashSet<string>(StringComparer.Ordinal);
+            private bool _hasBlankValue;
+
+            internal bool Add(object? value)
+            {
+                if (IsBlankFilterValue(value))
+                {
+                    if (_hasBlankValue)
+                    {
+                        return false;
+                    }
+
+                    _hasBlankValue = true;
+                    return true;
+                }
+
+                var addedByValue = _values.Add(value);
+                var addedByString = _stringValues.Add(value!.ToString()!);
+                return addedByValue && addedByString;
+            }
+
+            internal bool Contains(object? value)
+            {
+                if (IsBlankFilterValue(value))
+                {
+                    return _hasBlankValue;
+                }
+
+                return _values.Contains(value) || _stringValues.Contains(value!.ToString()!);
+            }
+        }
+
+        private static bool IsBlankFilterValue(object? value)
+        {
+            var text = value?.ToString();
+            return value == null || string.IsNullOrEmpty(text) || text == "null";
         }
 
         internal object? GetActualValue(object value)
@@ -676,27 +962,30 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private async Task ClearBtnClick()
         {
-            Parent!.FilterModule!.ExcelDialog = true;
-            Parent.FilterModule.FilterIconIsClicked = false;
-            if (!Parent.EnableAdaptiveUI)
+            if (!ToolPanelMode)
             {
-                if (ExcelDialog != null)
+                Parent!.FilterModule!.ExcelDialog = true;
+                Parent.FilterModule.FilterIconIsClicked = false;
+                if (!Parent.EnableAdaptiveUI)
                 {
-                    await ExcelDialog.HideAsync().ConfigureAwait(true);
-                }                
-            }
-            else
-            {
-                IsBackButtonTriggered = true;
-                Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
-            }
-            if (Parent.ColumnMenuInstance != null)
-            {
-                Parent.FilterModule.HideColumnMenuPopup();
+                    if (ExcelDialog != null)
+                    {
+                        await ExcelDialog.HideAsync().ConfigureAwait(true);
+                    }
+                }
+                else
+                {
+                    IsBackButtonTriggered = true;
+                    Parent.EventAggregator.Trigger("CloseAdaptiveDialog", null!);
+                }
+                if (Parent.ColumnMenuInstance != null)
+                {
+                    Parent.FilterModule.HideColumnMenuPopup();
+                }
             }
 
-            var filterType = Parent.FilterModule.GetFilterType(Column!);
-            if (filterType == "Excel" || filterType == "CheckBox")
+            var filterType = Parent!.FilterModule!.GetFilterType(Column!);
+            if (!ToolPanelMode && (filterType == "Excel" || filterType == "CheckBox"))
             {
                 if (filterType == "Excel")
                 {
@@ -704,9 +993,13 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
                 Parent.FilterModule.ExcelDialog = false;
             }
-            if (filterType != "Excel" || Parent.EnableAdaptiveUI)
+            if (ToolPanelMode || filterType != "Excel" || Parent.EnableAdaptiveUI)
             {
                 await Parent.FilterModule.RemoveFilterColumnByField(Column?.Field!, Column?.Uid!, foreginKeyFieldName: Column!.ForeignKeyValue!).ConfigureAwait(true);
+            }
+            if (ToolPanelMode)
+            {
+                await RefreshToolPanelDataAsync().ConfigureAwait(true);
             }
         }
 
@@ -776,10 +1069,7 @@ namespace Syncfusion.Blazor.Grids.Internal
             // CRITICAL: Reset toggle state on ANY dialog close
             Parent!.FilterModule!.ResetColumnDialogState(Column!.Uid);
             _isDialogToggledClosed = false;
-
-            // Mirror OncloseDialog — cancel any in-flight chunk request
-            // when the dialog fully closes (BLZ-FILT-011).
-            await CancelChunkRequestAsync().ConfigureAwait(true);
+            _selectAllOverride = null;
 
             if (Parent.FilterModule != null && Parent.FocusModule != null && !Parent.FilterModule.IsSubMenuClick)
             {
@@ -800,9 +1090,6 @@ namespace Syncfusion.Blazor.Grids.Internal
                 ExcelBaseRef?.Dispose();
             }
 
-            // Cancel any in-flight chunk request when the dialog is closing.
-            // BLZ-FILT-011 / BLZ-FILT-018: cancellation is the expected path
-            // here, never an error.
             await CancelChunkRequestAsync().ConfigureAwait(true);
         }
 
@@ -829,48 +1116,51 @@ namespace Syncfusion.Blazor.Grids.Internal
                     await Parent.GridEvents.FilterDialogOpening.InvokeAsync(dialogOpeningArgs).ConfigureAwait(true);
                 if (dialogOpeningArgs.Cancel)
                 {
-                    Parent.FilterModule!.FilterIconIsClicked = false;
-                    // CRITICAL: Reset toggle state to prevent stale OpenFilterColumnUid
-                    // from causing the next click to be misinterpreted as a toggle-close
-                    if (Column != null && !string.IsNullOrEmpty(Column.Uid))
+                    if (!ToolPanelMode)
                     {
-                        Parent.FilterModule!.ResetColumnDialogState(Column.Uid);
+                        Parent.FilterModule!.FilterIconIsClicked = false;
+                        if (Column != null && !string.IsNullOrEmpty(Column.Uid))
+                        {
+                            Parent.FilterModule!.ResetColumnDialogState(Column.Uid);
+                        }
+                        Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
                     }
-                    Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
                     return;
                 }
             }
             if (dialogOpeningArgs.Cancel)
             {
-                Parent.FilterModule!.FilterIconIsClicked = false;
-                // CRITICAL: Reset toggle state to prevent stale OpenFilterColumnUid
-                // from causing the next click to be misinterpreted as a toggle-close
-                if (Column != null && !string.IsNullOrEmpty(Column.Uid))
+                if (!ToolPanelMode)
                 {
-                    Parent.FilterModule!.ResetColumnDialogState(Column.Uid);
+                    Parent.FilterModule!.FilterIconIsClicked = false;
+                    if (Column != null && !string.IsNullOrEmpty(Column.Uid))
+                    {
+                        Parent.FilterModule!.ResetColumnDialogState(Column.Uid);
+                    }
+                    Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
                 }
-                Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
                 return;
             }
             if (actionArgs.Cancel)
             {
-                Parent.FilterModule!.FilterIconIsClicked = false;
-                // CRITICAL: Reset toggle state to prevent stale OpenFilterColumnUid
-                // from causing the next click to be misinterpreted as a toggle-close
-                if (Column != null && !string.IsNullOrEmpty(Column.Uid))
+                if (!ToolPanelMode)
                 {
-                    Parent.FilterModule!.ResetColumnDialogState(Column.Uid);
+                    Parent.FilterModule!.FilterIconIsClicked = false;
+                    if (Column != null && !string.IsNullOrEmpty(Column.Uid))
+                    {
+                        Parent.FilterModule!.ResetColumnDialogState(Column.Uid);
+                    }
+                    Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
                 }
-                Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
                 return;
             }
 
-            if (Parent.FilterModule!.IsColumnMenuFilter)
+            if (!ToolPanelMode && Parent.FilterModule!.IsColumnMenuFilter)
             {
                 Xvalue = XPosition;
                 Yvalue = YPosition;
             }
-
+            var chunkToken = CancellationToken.None;
             if (IsChunkedLoadingActive())
             {
                 await CancelChunkRequestAsync().ConfigureAwait(true);
@@ -878,16 +1168,19 @@ namespace Syncfusion.Blazor.Grids.Internal
                     ? actionArgs.FilterChoiceCount
                     : dialogOpeningArgs.FilterChoiceCount;
                 _chunkCts = new CancellationTokenSource();
+                chunkToken = _chunkCts.Token;
                 ResolveChunkSizeForDialog(dialogOpeningArgs.FilterChoiceCount);
                 FilterChoiceCount = _chunkSize;
                 CheckboxListData = null;
                 FilteredData.Clear();
             }
-            if (CheckBoxAdaptiveDialog != null && Parent.EnableAdaptiveUI && ((Parent.AdaptiveUIMode.Equals(AdaptiveMode.Both)) || (Parent.SyncfusionService.IsDeviceMode && Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile)) || (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService?.IsDeviceMode != true) ))
+            var checkboxData = actionArgs.CheckboxListData ?? dialogOpeningArgs.CheckboxListData;
+
+            if (!ToolPanelMode && CheckBoxAdaptiveDialog != null && Parent.EnableAdaptiveUI && ((Parent.AdaptiveUIMode.Equals(AdaptiveMode.Both)) || (Parent.SyncfusionService.IsDeviceMode && Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile)) || (Parent.AdaptiveUIMode.Equals(AdaptiveMode.Desktop) && Parent.SyncfusionService?.IsDeviceMode != true)))
             {
                 await CheckBoxAdaptiveDialog.ShowAsync().ConfigureAwait(true);
             }
-            else
+            else if (!ToolPanelMode)
             {
                 StateHasChanged();
                 if (ExcelDialog != null)
@@ -895,18 +1188,26 @@ namespace Syncfusion.Blazor.Grids.Internal
                     await ExcelDialog.ShowAsync().ConfigureAwait(true);
                 }
             }
-            await UpdateDataSource(false, actionArgs.CheckboxListData ?? dialogOpeningArgs.CheckboxListData, IsChunkedLoadingActive() ? _chunkSize : dialogOpeningArgs.FilterChoiceCount).ConfigureAwait(true);
             if (IsChunkedLoadingActive())
             {
-                await LoadInitialChunkAsync(_chunkCts!.Token).ConfigureAwait(true);
+                try
+                {
+                    await UpdateDataSource(false, checkboxData, _chunkSize, cancellationToken: chunkToken).ConfigureAwait(true);
+                    _bindChunkListenerAfterRender = true;
+                    StateHasChanged();
+                }
+                catch (OperationCanceledException) when (chunkToken.IsCancellationRequested)
+                {
+                    return;
+                }
             }
-            StateHasChanged();
-            if (IsChunkedLoadingActive() && _chunkCts != null)
+            else
             {
-                await BindScrollListenerIfNeeded(_chunkCts.Token).ConfigureAwait(true);
+                await UpdateDataSource(false, checkboxData, dialogOpeningArgs.FilterChoiceCount).ConfigureAwait(true);
+                StateHasChanged();
             }
             
-            if (Parent.FilterModule != null && Column != null && Parent.FilterModule.GetFilterType(Column) == "Excel")
+            if (!ToolPanelMode && Parent.FilterModule != null && Column != null && Parent.FilterModule.GetFilterType(Column) == "Excel")
             {
                 await Parent.InvokeMethod("sfBlazor.Grid.focusExcelInput", new object[] { Parent.DataId, Column.Uid}).ConfigureAwait(true);
             }
@@ -916,8 +1217,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             await Parent.EventAggregator.NotifyAsync("ActionComplete", CompleteArgs).ConfigureAwait(true);
             if (actionArgs.Cancel)
             {
-                Parent.FilterModule!.FilterIconIsClicked = false;
-                Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
+                if (!ToolPanelMode)
+                {
+                    Parent.FilterModule!.FilterIconIsClicked = false;
+                    Parent.EventAggregator.Trigger("FilterComponentUpdate", null!);
+                }
                 return;
             }
             if ((Parent.GridEvents != null && Parent.GridEvents.FilterDialogOpened.HasDelegate) || Parent.IsRenderedFromTreeGrid)
@@ -934,14 +1238,18 @@ namespace Syncfusion.Blazor.Grids.Internal
                 else
                     await Parent.GridEvents!.FilterDialogOpened.InvokeAsync(dialogOpenedArgs).ConfigureAwait(true);
             }
-            if(Parent.FilterModule != null)
+            if(!ToolPanelMode && Parent.FilterModule != null)
             {
                 Parent.FilterModule.FilterIconIsClicked = true;
+            }
+            if (ToolPanelMode)
+            {
+                CaptureToolPanelSnapshot();
             }
             FilterDialogInitialRendering = false;
         }
 
-        private async void CurrentSelectionClickHandler(MouseEventArgs args)
+        private async Task CurrentSelectionClickHandler(MouseEventArgs args)
         {
             Parent!.FocusModule!.ClickedCheckBoxId = "addCurrentSelection";
             IsCurrentSelectionChecked = !IsCurrentSelectionChecked;
@@ -953,10 +1261,14 @@ namespace Syncfusion.Blazor.Grids.Internal
             {
                 IsOkButtonDisabled = true;
             }
-                    
+
+            if (ToolPanelMode)
+            {
+                await FilterBtnClick().ConfigureAwait(true);
+            }
         }
 
-        private async void CheckBoxClickHandler(MouseEventArgs args, string Key)
+        private async Task CheckBoxClickHandler(MouseEventArgs args, string Key)
         {
             Parent!.FocusModule!.IsSelectAllClicked = false;
             var argument = args;
@@ -990,6 +1302,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
 
             SelectAllHandler();
+            if (ToolPanelMode)
+            {
+                await FilterBtnClick().ConfigureAwait(true);
+            }
         }
 
         internal List<WhereFilter> getPredicate(List<GridFilterColumn> columns)
@@ -1159,7 +1475,16 @@ namespace Syncfusion.Blazor.Grids.Internal
                 _customCheckboxDataSource = customFilterData.ToList();
             }
 
-            var customData = customFilterData?.ToList();
+            IEnumerable<object>? customData = customFilterData;
+            if (IsChunkedLoadingActive() && isInputSearch && customData == null)
+            {
+                customData = _customCheckboxDataSource;
+            }
+
+            if (IsChunkedLoadingActive())
+            {
+                customData = customData?.ToList();
+            }
 
             if (!(InputValue != null && !string.IsNullOrEmpty(InputValue.ToString()))) 
             {
@@ -1175,7 +1500,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                 {
                     FColDataSource = await (Column?.GetData(Foreignquery.Queries)!).ConfigureAwait(true);
                     ThrowIfChunkRequestCanceled(cancellationToken);
-                    isForeignDataEmpty = !((IEnumerable<object>)Column.ColumnData!).Any();
+                    isForeignDataEmpty = Column.ColumnData == null || !((IEnumerable<object>)Column.ColumnData).Any();
                 }
 
                 Query DataManagerQuery = await GenerateWherePredicate(isForeignDataEmpty).ConfigureAwait(true);
@@ -1214,11 +1539,6 @@ namespace Syncfusion.Blazor.Grids.Internal
                 DataManagerQuery.Queries.Expand = GridQuery?.Queries?.Expand;
                 GridQuery!.Queries.Select = DataManagerQuery.Queries.Select = new List<string>() { SortField! };
                 GridQuery.Queries.RequiresCounts = true;
-                // Server-side paging for the filter-dialog distinct query (BLZ-FILT-007 / GRID-DATA-005):
-                // when chunked loading is active, request only one page worth of rows from the
-                // underlying DataManager. ODataV4Adaptor translates this to $skip/$top; WebApiAdaptor
-                // translates to skip/take; BlazorAdaptor applies LINQ Skip/Take client-side anyway.
-                // UrlAdaptor behavior depends on the consumer's URL template.
                 if (isChunkedPageRequest)
                 {
                     GridQuery!.Skip(_nextSourceOffset);
@@ -1298,11 +1618,6 @@ namespace Syncfusion.Blazor.Grids.Internal
                     var DistinctFullData = FullData != null && propertyName != null && ((FullData.Count() >= DistinctData?.Cast<object>().Count()) || isSearch) ? DataUtil.GetDistinct(FullData, propertyName) : DistinctData;
                     if (isChunkedPageRequest)
                     {
-                        // Server-paged chunked mode: DistinctData / DistinctFullData reflect only
-                        // the current page (Data had Skip/Take applied upstream). Apply the
-                        // cross-chunk dedup window (Option B) so a column value that appears in
-                        // chunk 0 and chunk 1 (e.g. "US") is shown only once. End-of-data is
-                        // derived from the page size: a short page means no more rows.
                         var pageDistinct = DistinctFullData?.Cast<object>().ToList() ?? new List<object>();
                         var deduped = FilterPageBySeenDistinctKeys(pageDistinct, propertyName, Column?.IsForeignColumn() == true ? Column?.ForeignKeyValue : Column?.Field);
                         CheckboxListData = deduped;
@@ -1323,10 +1638,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             {
                 if (appendChunk)
                 {
-                    // Server-paged chunked append: the consumer (parent)
-                    // handed us a fresh page via customFilterData; dedup
-                    // against the cross-chunk window and update the
-                    // end-of-data flag.
                     var raw = customData.ToList();
                     var propName = Column?.IsForeignColumn() == true ? Column?.ForeignKeyValue : Column?.Field;
                     CheckboxData = FilterPageBySeenDistinctKeys(raw, propName, propName);
@@ -1362,8 +1673,6 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
                 else if (isInputSearch && !string.IsNullOrEmpty(SearchValue) && Column?.FilterItemTemplate == null)
                 {
-                    // Starting a new search resets the dedup window so
-                    // the user sees the full search hit-set fresh.
                     _seenDistinctKeys.Clear();
                     _hasMoreChunks = false;
                     CheckboxData = customData
@@ -1380,15 +1689,15 @@ namespace Syncfusion.Blazor.Grids.Internal
                 {
                     var propName = Column?.IsForeignColumn() == true ? Column?.ForeignKeyValue : Column?.Field;
                     var rawPage = appendChunk
-                        ? customData
+                        ? customData.ToList()
                         : customData.Take(_chunkSize).ToList();
                     var deduped = FilterPageBySeenDistinctKeys(rawPage, propName, propName);
                     CheckboxListData = deduped;
                     CheckboxData = deduped;
                     sourcePageCount = rawPage.Count;
                     hasMoreChunkPages = appendChunk
-                        ? customData.Count >= _chunkSize
-                        : customData.Count > rawPage.Count;
+                        ? customData.Count() >= _chunkSize
+                        : customData.Count() > rawPage.Count;
                     isChunkedPageRequest = true;
                 }
                 else{
@@ -1424,7 +1733,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             if (!appendChunk)
             {
                 CheckedData?.Clear();
-                FilteredData.Clear();
+                if (IsChunkedLoadingActive())
+                {
+                    FilteredData.Clear();
+                }
                 _checkboxVirtualizationData.Clear();
                 _virtualWindowStart = 0;
                 _virtualWindowEnd = DefaultFilterDialogVirtualWindowSize;
@@ -1473,7 +1785,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             if (IsChunkedLoadingActive() && !appendChunk)
             {
                 _loadedDistinctCount = FilteredData?.Count ?? 0;
-                _initialDistinctCount = _loadedDistinctCount;
             }
         }
 
@@ -1530,7 +1841,11 @@ namespace Syncfusion.Blazor.Grids.Internal
                     Data = value,
                     Value = FilterValue!,
                     FormattedValue = CheckBoxValue!,
-                    isChecked = isForeignDataEmpty ? false : UpdateResult(FilterValue!, isInputSearch),
+                    isChecked = isForeignDataEmpty
+                        ? false
+                        : IsChunkedLoadingActive() && _selectAllOverride.HasValue
+                            ? _selectAllOverride.Value
+                            : UpdateResult(FilterValue!, isInputSearch),
                     guid = uniqueId,
                     FUid = Column?.Uid!
                 };
@@ -1861,25 +2176,16 @@ namespace Syncfusion.Blazor.Grids.Internal
             int CheckCount = GetCheckedDataCount();
             int UnCheckCount = GetUnCheckedDataCount();
             
-            SelectAllChk = CheckedData?.Count == CheckCount ? true : false;
+            SelectAllChk = CheckedData?.Count > 0 && CheckedData.Count == CheckCount;
             Intermediate = CheckedData?.Count != CheckCount && CheckedData?.Count != UnCheckCount ? true : false;
-
-            if (Intermediate || SelectAllChk || IsCurrentSelectionChecked)
-            {
-                IsOkButtonDisabled = false;
-            }
-            else
-            {
-                IsOkButtonDisabled = !IsOkButtonDisabled;
-            }
-
+            IsOkButtonDisabled = CheckCount == 0 && !IsCurrentSelectionChecked;
             if (checkboxData != null && !checkboxData.Any())
             {
                 IsOkButtonDisabled = true;
             }
         }
 
-        internal async void SelectAllClickHandler(string uid)
+        internal async Task SelectAllClickHandler(string uid)
         {
             if(Parent!.FocusModule != null)
             {
@@ -1897,11 +2203,17 @@ namespace Syncfusion.Blazor.Grids.Internal
                 IsOkButtonDisabled = false;
                 SelectAllChk = true;
             }
+            _selectAllOverride = IsChunkedLoadingActive() ? SelectAllChk : null;
 
             foreach (var data in CheckedData)
             {
                 var CheckData = (CheckBoxModel)data.Value;
                 CheckData.isChecked = SelectAllChk;
+            }
+
+            if (ToolPanelMode)
+            {
+                await FilterBtnClick().ConfigureAwait(true);
             }
         }
 
@@ -1978,15 +2290,14 @@ namespace Syncfusion.Blazor.Grids.Internal
             if (string.IsNullOrEmpty(SearchValue))
             {
                 CancelIcon = string.Empty;
-                // Clearing the search returns the user to the full
-                // distinct set; reset the cross-chunk dedup window,
-                // end-of-data flag, AND _loadedDistinctCount so the next
-                // page-fetch starts from offset 0 rather than skipping
-                // past items already shown (GRID-DATA-005).
-                _seenDistinctKeys.Clear();
-                _hasMoreChunks = true;
-                _loadedDistinctCount = 0;
-                _nextSourceOffset = 0;
+                if (IsChunkedLoadingActive())
+                {
+                    _seenDistinctKeys.Clear();
+                    _hasMoreChunks = true;
+                    _loadedDistinctCount = 0;
+                    _nextSourceOffset = 0;
+                    _activeChunkLoadTask = null;
+                }
                 SelectAllHandler();
             }
             else if (Parent.DataManager!.DataAdaptor!.IsRemote())
@@ -2001,10 +2312,21 @@ namespace Syncfusion.Blazor.Grids.Internal
 
             if (InputValue == null || InputValue.ToString() != "grd-search-notvalid" || (actionArgs.CheckboxListData != null && actionArgs.CheckboxListData.Any()) || (filterSearchingArgs.CheckboxListData != null && filterSearchingArgs.CheckboxListData.Any()) )
             {
-                await UpdateDataSource(
-                    true,
-                    actionArgs.CheckboxListData ?? filterSearchingArgs.CheckboxListData,
-                    cancellationToken: requestToken).ConfigureAwait(true);
+                try
+                {
+                    await UpdateDataSource(
+                        true,
+                        actionArgs.CheckboxListData ?? filterSearchingArgs.CheckboxListData,
+                        cancellationToken: requestToken).ConfigureAwait(true);
+                }
+                catch (OperationCanceledException) when (requestToken.IsCancellationRequested)
+                {
+                    if (searchGeneration == _chunkGeneration)
+                    {
+                        VisibleProperty = false;
+                    }
+                    return;
+                }
             }
             if (!IsChunkedLoadingActive() || searchGeneration == _chunkGeneration)
             {
@@ -2046,7 +2368,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             var eventArgs = e;
             CancelIcon = string.Empty;
             InputValue = null!;
-            SearchValue = string.Empty;
+            if (IsChunkedLoadingActive())
+            {
+                SearchValue = string.Empty;
+            }
             VisibleProperty = true;
             await UpdateDataSource().ConfigureAwait(true);
             await Parent!.InvokeMethod("sfBlazor.Grid.searchClear", new object[] { Parent.DataId, $"{Parent.ID}_SearchBox" }).ConfigureAwait(true);
@@ -2069,19 +2394,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             public string? FUid { get; set; }
         }
 
-        // ----- On-demand loading methods (BLZ-FILT-007..019) -----
-
-        /// <summary>
-        /// Resolves the effective chunk size for this dialog session and
-        /// resets all per-dialog on-demand loading state. Idempotent; safe
-        /// to call before <see cref="OpenFilterDialog"/> returns.
-        /// </summary>
         private void ResolveChunkSizeForDialog(int filterChoiceCount = 0)
         {
-            // BLZ-FILT-012a / -AC16: FilterChoiceCount > 0 wins for the whole session.
             int resolved = filterChoiceCount > 0
                 ? filterChoiceCount
-                : (Parent?.FilterSettings?.FilterDialogItemsCount ?? 0);
+                : (Parent?.FilterSettings?.ItemsCount ?? 0);
             if (resolved < 1)
             {
                 resolved = DefaultFilterDialogChunkSize;
@@ -2089,7 +2406,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             _chunkSize = resolved;
             _loadedDistinctCount = 0;
             _nextSourceOffset = 0;
-            _initialDistinctCount = 0;
             _virtualWindowStart = 0;
             _virtualWindowEnd = DefaultFilterDialogVirtualWindowSize;
             _virtualRowHeight = 32;
@@ -2098,15 +2414,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             _checkboxVirtualizationData.Clear();
             _customSearchCheckboxDataSource = null;
             _isLoadingNextChunk = false;
-            _announceToken = 0;
+            _hasAnnouncedLoadedCount = false;
             FilterDialogAnnounceText = string.Empty;
-            // Server paging + cross-chunk dedup window: reset for the new
-            // dialog session so a column value already shown in the previous
-            // dialog is treated as "new" again.
             _seenDistinctKeys.Clear();
             _hasMoreChunks = true;
-            // Reset scroll throttle for new dialog session
-            _lastTriggeredChunkIndex = -1;
+            _selectAllOverride = null;
         }
 
         private void RestartChunkRequestForSearch()
@@ -2122,11 +2434,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             _isLoadingNextChunk = false;
             _loadedDistinctCount = 0;
             _nextSourceOffset = 0;
+            _activeChunkLoadTask = null;
             _seenDistinctKeys.Clear();
             _customSearchCheckboxDataSource = null;
             _hasMoreChunks = true;
-            _initialDistinctCount = 0;
-            _lastTriggeredChunkIndex = -1;
         }
 
         private void ThrowIfChunkRequestCanceled(CancellationToken cancellationToken)
@@ -2138,82 +2449,49 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
         }
 
-        /// <summary>
-        /// Records the first chunk of the checkbox distinct list. Called
-        /// once from <see cref="OpenFilterDialog"/> when
-        /// <c>GridFilterSettings.EnableFilterDialogInfiniteScrolling</c> is
-        /// true and the current <see cref="FilterType"/> is <c>Excel</c> or
-        /// <c>CheckBox</c>.
-        /// </summary>
-        internal Task LoadInitialChunkAsync(CancellationToken ct)
-        {
-            if (ct.IsCancellationRequested || !IsChunkedLoadingActive()) { return Task.CompletedTask; }
-
-            _loadedDistinctCount = FilteredData.Count;
-            _initialDistinctCount = _loadedDistinctCount;
-            return Task.CompletedTask;
-        }
-
-        /// <summary>
-        /// Attaches a single passive scroll listener via the existing
-        /// <c>scripts/sf-grid.ts</c> module. Called from
-        /// <see cref="OpenFilterDialog"/> after the dialog has rendered.
-        /// </summary>
         private async Task BindScrollListenerIfNeeded(CancellationToken ct)
         {
             if (ct.IsCancellationRequested || Parent == null || Column == null) { return; }
             if (!IsChunkedLoadingActive()) { return; }
             if (_chunkCts == null || _chunkCts.IsCancellationRequested) { return; }
 
-            var dotnetRef = Microsoft.JSInterop.DotNetObjectReference.Create(this);
+            var columnUid = Column.Uid;
+            var jsAdaptor = Parent._jsAdaptor!;
+            Func<int, int, int, Task> scrollHandler = OnCheckboxListScrollInternalAsync;
+            jsAdaptor.RegisterFilterDialogScrollHandler(columnUid, scrollHandler);
+            var referenceAssigned = false;
             try
             {
                 await Parent.InvokeMethod(
                     "sfBlazor.Grid.bindFilterDialogScroll",
-                    new object[] { Parent.DataId, Column.Uid, dotnetRef }).ConfigureAwait(true);
-                _chunkDotNetRef = dotnetRef;
-                _scrollListenerBound = true;
+                    new object[] { Parent.DataId, columnUid, jsAdaptor.GetRef() }).ConfigureAwait(true);
+                _chunkScrollHandler = scrollHandler;
+                _chunkScrollColumnUid = columnUid;
+                referenceAssigned = true;
                 if (ct.IsCancellationRequested || !IsChunkedLoadingActive())
                 {
                     await CancelChunkRequestAsync().ConfigureAwait(true);
                     return;
                 }
             }
-            catch (Microsoft.JSInterop.JSException)
+            finally
             {
-                // JS not yet available (e.g. prerender); the listener will
-                // be attached on the next DialogCreated after render.
-                dotnetRef.Dispose();
-            }
-            catch (System.OperationCanceledException)
-            {
-                dotnetRef.Dispose();
-                throw;
+                if (!referenceAssigned)
+                {
+                    jsAdaptor.UnregisterFilterDialogScrollHandler(columnUid, scrollHandler);
+                }
             }
         }
 
-        // Tracks the DotNetObjectReference handed to JS so DisposeAsync
-        // can release it. Set in BindScrollListenerIfNeeded, cleared in
-        // CancelChunkRequestAsync.
-        private Microsoft.JSInterop.DotNetObjectReference<FilterCheckBoxRenderer<TContent>>? _chunkDotNetRef;
+        private Func<int, int, int, Task>? _chunkScrollHandler;
+        private string? _chunkScrollColumnUid;
 
-        /// <summary>
-        /// Invoked by the JS scroll listener with the first visible
-        /// checkbox's logical data index. Requests the next chunk when the
-        /// viewport approaches the end of the loaded list.
-        /// </summary>
-        /// <remarks>
-        /// The <see cref="CancellationToken"/> is sourced from the renderer's
-        /// per-dialog <see cref="_chunkCts"/> — <c>[JSInvokable]</c> callbacks
-        /// do not receive a token over JS interop; the C# lifecycle owns it
-        /// (see <see cref="CancelChunkRequestAsync"/>). The token is observed at
-        /// every async yield so a dialog close cancels an in-flight chunk.
-        /// </remarks>
-        [Microsoft.JSInterop.JSInvokable]
-        public async Task OnCheckboxListScrollAsync(int firstVisibleDataIndex, int visibleCount, int rowHeight)
+        internal async Task OnCheckboxListScrollInternalAsync(int firstVisibleDataIndex, int visibleCount, int rowHeight)
         {
             if (!IsChunkedLoadingActive()) { return; }
-            if (_chunkCts == null || _chunkCts.IsCancellationRequested) { return; }
+            var chunkCts = _chunkCts;
+            if (chunkCts == null || chunkCts.IsCancellationRequested) { return; }
+            var chunkToken = chunkCts.Token;
             if (firstVisibleDataIndex < 0 || visibleCount <= 0) { return; }
             _virtualFirstVisibleIndex = firstVisibleDataIndex;
             _virtualVisibleCount = visibleCount;
@@ -2229,58 +2507,47 @@ namespace Syncfusion.Blazor.Grids.Internal
                 await InvokeAsync(StateHasChanged).ConfigureAwait(true);
             }
 
-            if (CheckedData == null || _loadedDistinctCount <= 0) { return; }
-            // Server-paged chunked mode: the previous client-side guard
-            // (_loadedDistinctCount >= CheckboxListData.Count()) no longer
-            // reflects end-of-data because CheckboxListData now holds only
-            // the current page. Use _hasMoreChunks, which is updated after
-            // every page fetch based on the returned page size.
+            if (chunkToken.IsCancellationRequested || chunkCts != _chunkCts) { return; }
+            if (CheckedData == null || _isLoadingNextChunk) { return; }
             if (!_hasMoreChunks) { return; }
 
-            // NEW: Throttle scroll events by tracking which "chunk boundary" triggered the load.
-            // Calculate which chunk the user is currently in (0, 1, 2, ...).
-            // Only trigger load when crossing into a NEW chunk to prevent repeated triggers
-            // during momentum scrolling (BLZ-FILT-INFINITE-SCROLL fix).
-            int currentChunkIndex = (firstVisibleDataIndex + visibleCount) / _chunkSize;
-            
-            // Trigger when we're getting close to the end of loaded data.
-            // Specifically: when bottom of visible window is within one chunk of loaded end.
-            // This ensures we load the NEXT chunk BEFORE user runs out of items to scroll.
             var prefetchThreshold = Math.Min(
                 _chunkSize,
                 visibleCount + VirtualWindowOverscanCount);
-            if (firstVisibleDataIndex + visibleCount < _loadedDistinctCount - prefetchThreshold) { return; }
-            
-            // Throttle: only trigger if we've crossed into a NEW chunk boundary (not seen before)
-            if (currentChunkIndex <= _lastTriggeredChunkIndex) { return; }
-            
-            _lastTriggeredChunkIndex = currentChunkIndex;
-            await LoadNextChunkAsync(_chunkCts.Token).ConfigureAwait(true);
+            while (_hasMoreChunks &&
+                firstVisibleDataIndex + visibleCount >= _loadedDistinctCount - prefetchThreshold)
+            {
+                var previousOffset = _nextSourceOffset;
+                await LoadNextChunkAsync(chunkToken).ConfigureAwait(true);
+                if (chunkToken.IsCancellationRequested || chunkCts != _chunkCts ||
+                    _nextSourceOffset <= previousOffset)
+                {
+                    return;
+                }
+            }
         }
 
-        /// <summary>
-        /// Appends the next slice of the cached distinct-value source to the
-        /// already-rendered checkbox list.
-        /// </summary>
-        private async Task LoadNextChunkAsync(CancellationToken ct)
+        private Task LoadNextChunkAsync(CancellationToken ct)
         {
-            if (!IsChunkedLoadingActive()) { return; }
-            if (ct.IsCancellationRequested || _isLoadingNextChunk) { return; }
-            if (Parent == null || Column == null) { return; }
+            if (!IsChunkedLoadingActive() || ct.IsCancellationRequested) { return Task.CompletedTask; }
+            if (_isLoadingNextChunk)
+            {
+                return _activeChunkLoadTask ?? Task.CompletedTask;
+            }
+            if (Parent == null || Column == null) { return Task.CompletedTask; }
 
+            _activeChunkLoadTask = LoadNextChunkCoreAsync(ct);
+            return _activeChunkLoadTask;
+        }
+
+        private async Task LoadNextChunkCoreAsync(CancellationToken ct)
+        {
             var generation = _chunkGeneration;
             _isLoadingNextChunk = true;
             VisibleProperty = true;
             try
             {
                 var previousLoadedCount = _loadedDistinctCount;
-                // Pass null customFilterData so UpdateDataSource takes the
-                // server path (customFilterData == null) and applies
-                // .Skip(_nextSourceOffset).Take(_chunkSize) to the
-                // DataManagerQuery / GridQuery. Passing CheckboxListData
-                // would route to the local-slicing else branch which
-                // would Take() from the previously-returned page and
-                // yield zero rows (GRID-DATA-005 / BLZ-FILT-018).
                 var customSource = string.IsNullOrEmpty(SearchValue)
                     ? _customCheckboxDataSource
                     : _customSearchCheckboxDataSource;
@@ -2301,7 +2568,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                     _virtualFirstVisibleIndex,
                     _virtualVisibleCount);
                 VisibleProperty = false;
-                if (_loadedDistinctCount > previousLoadedCount && _loadedDistinctCount > _initialDistinctCount)
+                if (_loadedDistinctCount > previousLoadedCount)
                 {
                     AnnounceLoadedCountOnce(_loadedDistinctCount);
                 }
@@ -2309,7 +2576,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
             catch (System.OperationCanceledException)
             {
-                // Closing or restarting the opt-in session cancels pending work.
                 if (generation == _chunkGeneration)
                 {
                     VisibleProperty = false;
@@ -2317,9 +2583,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
             catch (Exception)
             {
-                // Non-cancellation: surface by toggling spinner off and
-                // re-throw — the harness's outer gates catch this; we do
-                // not silently swallow real errors (BLZ-FILT-018).
                 if (generation == _chunkGeneration)
                 {
                     VisibleProperty = false;
@@ -2336,19 +2599,17 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
         }
 
-        /// <summary>
-        /// Cancels any in-flight chunk request and disposes the per-dialog
-        /// <see cref="CancellationTokenSource"/> and
-        /// <see cref="Microsoft.JSInterop.DotNetObjectReference{T}"/>.
-        /// Idempotent. Called from <see cref="OncloseDialog"/>,
-        /// <see cref="Closed"/>, and the renderer dispose path.
-        /// </summary>
-        internal async Task CancelChunkRequestAsync()
+        private async Task CancelChunkRequestAsync()
         {
-            _chunkGeneration++;
             var chunkCts = _chunkCts;
+            var hadChunkSession = chunkCts != null || _chunkScrollHandler != null;
+            if (!hadChunkSession)
+            {
+                return;
+            }
+
+            _chunkGeneration++;
             _chunkCts = null;
-            var hadChunkSession = chunkCts != null || _scrollListenerBound || _chunkDotNetRef != null;
             try
             {
                 if (chunkCts != null)
@@ -2356,90 +2617,62 @@ namespace Syncfusion.Blazor.Grids.Internal
                     await chunkCts.CancelAsync().ConfigureAwait(true);
                 }
             }
-            catch (ObjectDisposedException)
-            {
-                // Already disposed — nothing to do.
-            }
+            catch (ObjectDisposedException) { }
             finally
             {
                 chunkCts?.Dispose();
             }
-            if (hadChunkSession)
+            _isLoadingNextChunk = false;
+            _loadedDistinctCount = 0;
+            _nextSourceOffset = 0;
+            VisibleProperty = false;
+            _activeChunkLoadTask = null;
+            _customCheckboxDataSource = null;
+            _customSearchCheckboxDataSource = null;
+            _seenDistinctKeys.Clear();
+            _hasMoreChunks = true;
+            _selectAllOverride = null;
+            _checkboxVirtualizationData.Clear();
+            var scrollHandler = _chunkScrollHandler;
+            var scrollColumnUid = _chunkScrollColumnUid;
+            _chunkScrollHandler = null;
+            _chunkScrollColumnUid = null;
+            if (scrollHandler != null && scrollColumnUid != null)
             {
-                _isLoadingNextChunk = false;
-                _loadedDistinctCount = 0;
-                _nextSourceOffset = 0;
-                VisibleProperty = false;
-                _customCheckboxDataSource = null;
-                _customSearchCheckboxDataSource = null;
-            }
-            if (_scrollListenerBound && Parent != null && Column != null)
-            {
-                _scrollListenerBound = false;
-                try
+                Parent?._jsAdaptor?.UnregisterFilterDialogScrollHandler(scrollColumnUid, scrollHandler);
+                if (Parent != null)
                 {
-                    await Parent.InvokeMethod(
-                        "sfBlazor.Grid.unbindFilterDialogScroll",
-                        new object[] { Parent.DataId, Column.Uid }).ConfigureAwait(true);
-                }
-                catch (Microsoft.JSInterop.JSDisconnectedException)
-                {
-                    // A disconnected Blazor circuit cannot run DOM cleanup.
-                }
-                catch (Microsoft.JSInterop.JSException)
-                {
-                    // The dialog may already be detached from the browser DOM.
-                }
-                catch (OperationCanceledException)
-                {
-                    // Disposal may race with an interop cancellation.
+                    try
+                    {
+                        await Parent.InvokeMethod(
+                            "sfBlazor.Grid.unbindFilterDialogScroll",
+                            new object[] { Parent.DataId, scrollColumnUid }).ConfigureAwait(true);
+                    }
+                    catch (Microsoft.JSInterop.JSDisconnectedException) { }
+                    catch (Microsoft.JSInterop.JSException) { }
+                    catch (OperationCanceledException) { }
                 }
             }
-
-            _chunkDotNetRef?.Dispose();
-            _chunkDotNetRef = null;
         }
 
-        /// <summary>
-        /// Writes the new total loaded count to the polite live region
-        /// <strong>once per dialog session</strong>, on the first growth
-        /// past the initial chunk (BLZ-FILT-A11Y-005).
-        /// </summary>
-        internal void AnnounceLoadedCountOnce(int totalLoaded)
+        private void AnnounceLoadedCountOnce(int totalLoaded)
         {
-            if (_announceToken != 0) { return; } // already announced
+            if (_hasAnnouncedLoadedCount) { return; }
             if (totalLoaded <= 0) { return; }
-            _announceToken = 1; // mark announced
-            // Literal English fallback. A localized "N items loaded" key is
-            // intentionally NOT added to GridLocaleKeys here because that
-            // would require synchronized updates to the Syncfusion.Blazor
-            // satellite resources (owned by a separate package). The polite
-            // live region fires at most once per dialog session
-            // (BLZ-FILT-A11Y-005), so the user-visible impact is minimal.
+            _hasAnnouncedLoadedCount = true;
             FilterDialogAnnounceText = string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
                 "{0} items loaded",
                 totalLoaded);
         }
 
-        /// <summary>
-        /// Text content rendered into the polite live region. Set by
-        /// <see cref="AnnounceLoadedCountOnce"/>; read by the
-        /// <c>.razor</c> markup. Empty by default (live region renders no
-        /// text on dialog open until the first chunk appends).
-        /// </summary>
-        internal string FilterDialogAnnounceText { get; set; } = string.Empty;
+        private string FilterDialogAnnounceText { get; set; } = string.Empty;
 
-        /// <summary>
-        /// True when the on-demand loading state machine should be active
-        /// for the current dialog: both filter dialog types that support a
-        /// checkbox list AND the opt-in flag is set.
-        /// </summary>
-        internal bool IsChunkedLoadingActive()
+        private bool IsChunkedLoadingActive()
         {
             if (Parent == null || Column == null) { return false; }
             if (Parent.FilterSettings == null) { return false; }
-            if (!Parent.FilterSettings.EnableFilterDialogInfiniteScrolling) { return false; }
+            if (!Parent.FilterSettings.EnableInfiniteScrolling) { return false; }
             var filterType = Parent.FilterModule?.GetFilterType(Column);
             return filterType == "Excel" || filterType == "CheckBox";
         }
@@ -2447,9 +2680,9 @@ namespace Syncfusion.Blazor.Grids.Internal
         internal bool IsCheckboxListVirtualized()
             => IsChunkedLoadingActive();
 
-        internal IEnumerable<(KeyValuePair<string, object> Data, int Index)> GetCheckboxDataForRender()
+        private IEnumerable<(KeyValuePair<string, object> Data, int Index)> GetCheckboxDataForRender()
         {
-            if (!IsCheckboxListVirtualized())
+            if (!IsChunkedLoadingActive())
             {
                 return CheckedData.Select((item, index) => (item, index));
             }
@@ -2478,11 +2711,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
         }
 
-        internal IReadOnlyDictionary<string, object> GetCheckboxListVirtualizationAttributes()
+        private IReadOnlyDictionary<string, object> GetCheckboxListVirtualizationAttributes()
         {
-            if (!IsCheckboxListVirtualized())
+            if (!IsChunkedLoadingActive())
             {
-                return new Dictionary<string, object>();
+                return EmptyCheckboxListVirtualizationAttributes;
             }
 
             return new Dictionary<string, object>
@@ -2496,23 +2729,13 @@ namespace Syncfusion.Blazor.Grids.Internal
             };
         }
 
-        internal int GetVirtualTopSpacerHeight()
-            => IsCheckboxListVirtualized() ? _virtualWindowStart * _virtualRowHeight : 0;
+        private int GetVirtualTopSpacerHeight()
+            => IsChunkedLoadingActive() ? _virtualWindowStart * _virtualRowHeight : 0;
 
-        internal int GetVirtualBottomSpacerHeight()
-            => IsCheckboxListVirtualized()
+        private int GetVirtualBottomSpacerHeight()
+            => IsChunkedLoadingActive()
                 ? Math.Max(0, CheckedData.Count - _virtualWindowEnd) * _virtualRowHeight
                 : 0;
-
-        internal static bool IsVirtualBlankValue(CheckBoxModel value, bool requireValue = false)
-        {
-            var displayValue = value.FormattedValue ?? value.Value;
-            var displayText = displayValue?.ToString();
-            return (requireValue && (value.Value == null || string.IsNullOrEmpty(value.Value.ToString()) || value.Value.ToString() == "null"))
-                || displayValue == null
-                || string.IsNullOrEmpty(displayText)
-                || displayText == "null";
-        }
 
         private int GetCheckboxListLeadingRowCount()
         {
@@ -2534,21 +2757,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             return true;
         }
 
-        /// <summary>
-        /// Cross-chunk dedup window (Option B). Filters the current page of
-        /// distinct rows so that any column value already shown in a
-        /// previous page is dropped, and records the keys we are about to
-        /// render so subsequent chunks can dedup against us.
-        /// </summary>
-        /// <param name="page">Rows returned for the current page (already
-        /// distinct within the page, but possibly duplicated across pages
-        /// when the server does not know about the prior filter).</param>
-        /// <param name="keyPropertyName">Column field whose value identifies
-        /// the distinct row.</param>
-        /// <param name="displayPropertyName">For foreign columns, the
-        /// underlying display value (e.g. "ShipCountryName") that the
-        /// checkbox label uses. Falls back to <paramref name="keyPropertyName"/>
-        /// when null.</param>
         private List<object> FilterPageBySeenDistinctKeys(
             List<object> page,
             string? keyPropertyName,
@@ -2564,11 +2772,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             var result = new List<object>(page.Count);
             foreach (var row in page)
             {
-                // Resolve the value that the user actually sees in the
-                // checkbox label. For non-foreign columns this is the
-                // column field value; for foreign columns it is the
-                // foreign key display value (same as the rest of the
-                // rendering pipeline uses).
                 object? displayValue = column.IsForeignColumn() == true
                     ? (parent.PropHelper?.GetValue(row, display!) ?? DataUtil.GetObject(display!, row!))
                     : (parent.PropHelper?.GetValue(row, display!) ?? row);
@@ -2581,31 +2784,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             return result;
         }
 
-        /// <summary>
-        /// Returns the id of the sentinel element rendered after the
-        /// checkbox list. JS uses it to locate the list for scroll events.
-        /// </summary>
-        internal string GetScrollSentinelId()
+        private string GetScrollSentinelId()
             => $"{Parent?.DataId}{Column?.Uid}_chkScrollSentinel";
 
-        /// <summary>
-        /// Returns the id of the polite live region element rendered inside
-        /// the dialog. Reads the element's <c>textContent</c> to announce
-        /// the new loaded total once per dialog session
-        /// (BLZ-FILT-A11Y-005).
-        /// </summary>
-        internal string GetAnnounceRegionId()
+        private string GetAnnounceRegionId()
             => $"{Parent?.ID}{Column?.Uid}_chkAnnounce";
 
-        /// <summary>
-        /// Disposes the renderer's per-dialog state. Mirrors the
-        /// disposal-required pattern mandated by BLZ-030 / BLZ-031 / BLZ-018
-        /// and the <c>javascript-interop</c> skill.
-        /// </summary>
-        public async ValueTask DisposeAsync()
-        {
-            await CancelChunkRequestAsync().ConfigureAwait(true);
-            GC.SuppressFinalize(this);
-        }
     }
 }

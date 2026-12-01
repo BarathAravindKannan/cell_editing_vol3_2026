@@ -2001,23 +2001,43 @@ namespace Syncfusion.Blazor.Grids
         }
 
         /// <summary>
-        /// Gets the details of the selected cells.
+        /// Retrieves the currently selected cells.
         /// </summary>
-        /// <returns>A <see cref="System.Threading.Tasks.Task"/> that results in a list of <see cref="GridSelectedCell{TValue}"/>.</returns>
+        /// <returns>
+        /// A <see cref="Task"/> that resolves to a <see cref="List{T}"/> containing
+        /// <see cref="SelectedCellInfo{TValue}"/> objects that represent the selected cells
+        /// in the current page or view.
+        /// </returns>
         /// <remarks>
-        /// Works when <see cref="GridSelectionSettings.Mode"/> is <see cref="SelectionMode.Cell"/> or <see cref="SelectionMode.Both"/>; otherwise an empty list is returned.
-        /// Only the selected cells of the current page or view are returned, including when <see cref="GridSelectionSettings.PersistSelection"/> is enabled. <see cref="GridSelectedCell{TValue}.RowIndex"/> is relative to the current view.
+        /// <para>
+        /// This method returns selected cells only when
+        /// <see cref="GridSelectionSettings.Mode"/> is set to
+        /// <see cref="SelectionMode.Cell"/> or <see cref="SelectionMode.Both"/>.
+        /// If cell selection is not enabled, an empty collection is returned.
+        /// </para>
+        /// <para>
+        /// Only the selected cells from the current page or view are returned,
+        /// regardless of whether <see cref="GridSelectionSettings.PersistSelection"/>
+        /// is enabled. Selected cells from other pages or views are not included
+        /// in the returned collection.
+        /// </para>
+        /// <para>
+        /// When virtualization is enabled, only selected cells that are currently
+        /// available in the rendered view are returned.
+        /// </para>
+        /// <para>
+        /// The <see cref="SelectedCellInfo{TValue}.RowIndex"/> property represents
+        /// the row index relative to the current page or view.
+        /// </para>
         /// </remarks>
         /// <example>
-        /// <code>
-        /// <![CDATA[
+        /// <code><![CDATA[
         /// var selectedCells = await grid.GetSelectedCellsAsync();
-        /// ]]>
-        /// </code>
+        /// ]]></code>
         /// </example>
-        public async Task<List<GridSelectedCell<TValue>>> GetSelectedCellsAsync()
+        public async Task<List<SelectedCellInfo<TValue>>> GetSelectedCellsAsync()
         {
-            return await Task.FromResult(SelectionModule?.GetSelectedCells() ?? new List<GridSelectedCell<TValue>>()).ConfigureAwait(true);
+            return await Task.FromResult(SelectionModule?.GetSelectedCells() ?? new List<SelectedCellInfo<TValue>>()).ConfigureAwait(true);
         }
 
         /// <summary>
@@ -3602,6 +3622,144 @@ namespace Syncfusion.Blazor.Grids
             }
         }
 
+        /// <summary>
+        /// Opens the sidebar tool panel with the given id.
+        /// </summary>
+        /// <param name="panelId">The <see cref="GridToolPanel.Id"/> of the panel to open.</param>
+        /// <returns>A <see cref="System.Threading.Tasks.Task"/> representing the asynchronous operation.</returns>
+        /// <remarks>
+        /// Requires <see cref="EnableToolPanel"/> to be <c>true</c>. Unknown ids are ignored. <see cref="GridEvents{TValue}.ToolPanelOpen"/> can cancel the operation.
+        /// </remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <button @onclick="OpenHandler">Open panel</button>
+        /// <SfGrid @ref="grid" DataSource="@Orders" EnableToolPanel="true">
+        /// </SfGrid>
+        /// @code {
+        ///     SfGrid<Order> grid;
+        ///     private async Task OpenHandler()
+        ///     {
+        ///         await grid.OpenToolPanelAsync("columns");
+        ///     }
+        /// }
+        /// ]]></code>
+        /// </example>
+        public async Task OpenToolPanelAsync(string panelId)
+        {
+            if (EnableToolPanel && ToolPanelHostRef != null)
+            {
+                await ToolPanelHostRef.OpenByIdAsync(panelId).ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
+        /// Closes the currently opened sidebar tool panel.
+        /// </summary>
+        /// <returns>A <see cref="System.Threading.Tasks.Task"/> representing the asynchronous operation.</returns>
+        /// <remarks>
+        /// Requires <see cref="EnableToolPanel"/> to be <c>true</c>. <see cref="GridEvents{TValue}.ToolPanelClose"/> can cancel the operation.
+        /// </remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <button @onclick="CloseHandler">Close panel</button>
+        /// <SfGrid @ref="grid" DataSource="@Orders" EnableToolPanel="true">
+        /// </SfGrid>
+        /// @code {
+        ///     SfGrid<Order> grid;
+        ///     private async Task CloseHandler()
+        ///     {
+        ///         await grid.CloseToolPanelAsync();
+        ///     }
+        /// }
+        /// ]]></code>
+        /// </example>
+        public async Task CloseToolPanelAsync()
+        {
+            if (EnableToolPanel && ToolPanelHostRef != null)
+            {
+                await ToolPanelHostRef.CloseAsync().ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
+        /// Shows or hides the whole sidebar (button strip and panel).
+        /// </summary>
+        /// <param name="show"><c>true</c> to show, <c>false</c> to hide; <c>null</c> toggles the current state.</param>
+        /// <returns>A <see cref="System.Threading.Tasks.Task"/> representing the asynchronous operation.</returns>
+        /// <remarks>Requires <see cref="EnableToolPanel"/> to be <c>true</c>.</remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <button @onclick="ToggleHandler">Toggle side bar</button>
+        /// <SfGrid @ref="grid" DataSource="@Orders" EnableToolPanel="true">
+        /// </SfGrid>
+        /// @code {
+        ///     SfGrid<Order> grid;
+        ///     private async Task ToggleHandler()
+        ///     {
+        ///         await grid.ToggleSideBarAsync();
+        ///     }
+        /// }
+        /// ]]></code>
+        /// </example>
+        public async Task ToggleSideBarAsync(bool? show = null)
+        {
+            if (EnableToolPanel && ToolPanelHostRef != null)
+            {
+                await ToolPanelHostRef.ToggleSideBarAsync(show).ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
+        /// Gets the id of the currently opened sidebar tool panel.
+        /// </summary>
+        /// <returns>The panel id, or <c>null</c> when no panel is open.</returns>
+        /// <remarks>Returns <c>null</c> when the ToolPanel is disabled or closed.</remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// string openedId = grid.GetOpenedToolPanel();
+        /// ]]></code>
+        /// </example>
+        [System.Diagnostics.CodeAnalysis.SuppressMessage(
+            "Design",
+            "CA1024:Use properties where appropriate",
+            Justification = "Preserve the public method API.")]
+        public string? GetOpenedToolPanel() => ToolPanelHostRef?.OpenedPanel?.Id;
+
+        /// <summary>
+        /// Gets whether a tool panel is currently open.
+        /// </summary>
+        /// <returns><c>true</c> when a tool panel is open; otherwise, <c>false</c>.</returns>
+        /// <remarks>Returns <c>false</c> when <see cref="EnableToolPanel"/> is disabled.</remarks>
+        public bool IsToolPanelShowing() => EnableToolPanel && ToolPanelHostRef?.IsToolPanelShowing() == true;
+
+        /// <summary>
+        /// Re-renders the opened tool panel, or the specified panel when it is open.
+        /// </summary>
+        /// <param name="panelId">The optional id of the tool panel to refresh.</param>
+        /// <returns>A <see cref="System.Threading.Tasks.Task"/> representing the asynchronous operation.</returns>
+        /// <remarks>Requires <see cref="EnableToolPanel"/> to be <c>true</c>. A panel is refreshed only when it is open.</remarks>
+        public async Task RefreshToolPanelAsync(string? panelId = null)
+        {
+            if (EnableToolPanel && ToolPanelHostRef != null)
+            {
+                await ToolPanelHostRef.RefreshAsync(panelId).ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
+        /// Changes the edge where the tool panel sidebar is docked.
+        /// </summary>
+        /// <param name="position">The sidebar position, either left or right.</param>
+        /// <returns>A <see cref="System.Threading.Tasks.Task"/> representing the asynchronous operation.</returns>
+        /// <remarks>Requires <see cref="EnableToolPanel"/> to be <c>true</c>.</remarks>
+        public async Task SetSideBarPositionAsync(ToolPanelPosition position)
+        {
+            if (EnableToolPanel && ToolPanelHostRef != null)
+            {
+                await ToolPanelHostRef.SetSideBarPositionAsync(position).ConfigureAwait(true);
+            }
+        }
+
         internal async Task ShowColumnsOperation(string[] columnNames, string showBy = "HeaderText", bool suppressEvent = false)
         {
             SoftRefresh = false;
@@ -3880,6 +4038,10 @@ namespace Syncfusion.Blazor.Grids
                 if (showBy.Equals("field", StringComparison.OrdinalIgnoreCase))
                 {
                     shColumns.AddRange(columns.Where(column => column.Field != null && column.Field.Equals(keys[i], StringComparison.Ordinal)));
+                }
+                else if (showBy.Equals("uid", StringComparison.OrdinalIgnoreCase))
+                {
+                    shColumns.AddRange(columns.Where(column => column.Uid != null && column.Uid.Equals(keys[i], StringComparison.Ordinal)));
                 }
                 else
                 {
@@ -4966,6 +5128,9 @@ namespace Syncfusion.Blazor.Grids
                     PageSettings = _pageSettings = pageSettings;
                     EnsurePagerDropdown();
                     break;
+                case nameof(DomVirtualizationSettings):
+                    DomVirtualizationSettings = _domVirtualizationSettings = (GridDomVirtualizationSettings<TValue>?)value;
+                    break;
                 case nameof(RowDropSettings):
                     var rowDropSettings = value == null ? await GridRowDropSettings.Initialize(this).ConfigureAwait(true) : (GridRowDropSettings)value;
                     RowDropSettings = _rowDropSettings = rowDropSettings;
@@ -4985,6 +5150,10 @@ namespace Syncfusion.Blazor.Grids
                 case nameof(ColumnChooserSettings):
                     var columnChooserSettings = value == null ? await GridColumnChooserSettings.Initialize(this).ConfigureAwait(true) : (GridColumnChooserSettings)value;
                     ColumnChooserSettings = _columnChooserSettings = columnChooserSettings;
+                    break;
+                case "ToolPanelSettings":
+                    var toolPanelSettings = value == null ? await GridToolPanelSettings.Initialize(this).ConfigureAwait(true) : (GridToolPanelSettings)value;
+                    _toolPanelSettings = toolPanelSettings;
                     break;
                 case nameof(KeySettings):
                     var keySettings = value == null ? await GridKeySettings.Initialize(this).ConfigureAwait(true) : (GridKeySettings)value;

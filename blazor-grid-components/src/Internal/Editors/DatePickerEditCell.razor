@@ -4,7 +4,42 @@
 
 @using Syncfusion.Blazor.Calendars
 
-@if (Column != null && Column.EditType == EditType.DatePickerEdit)
+@if (IsMixedValue && Column?.EditType == EditType.DatePickerEdit && Column.ValueType == typeof(DateTime))
+{
+    <SfDatePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="DateTime?" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode="true"
+                  Value="@((DateTime?)null)" ValueChanged="@ValueChanged" Enabled="@(PreventAddForm ? false : Enabled)" @attributes="attributes">
+        <DatePickerEvents ValueChange="@ValueChange" TValue="DateTime?"></DatePickerEvents>
+    </SfDatePicker>
+}
+else if (IsMixedValue && Column?.EditType == EditType.DatePickerEdit && Column.ValueType == typeof(DateOnly))
+{
+    <SfDatePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="DateOnly?" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode="true"
+                  Value="@((DateOnly?)null)" ValueChanged="@ValueChanged" Enabled="@(PreventAddForm ? false : Enabled)" @attributes="attributes">
+        <DatePickerEvents ValueChange="@ValueChange" TValue="DateOnly?"></DatePickerEvents>
+    </SfDatePicker>
+}
+else if (IsMixedValue && Column?.EditType == EditType.DatePickerEdit && Column.ValueType == typeof(DateTimeOffset))
+{
+    <SfDatePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="DateTimeOffset?" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode="true"
+                  Value="@((DateTimeOffset?)null)" ValueChanged="@ValueChanged" Enabled="@(PreventAddForm ? false : Enabled)" @attributes="attributes">
+        <DatePickerEvents ValueChange="@ValueChange" TValue="DateTimeOffset?"></DatePickerEvents>
+    </SfDatePicker>
+}
+else if (IsMixedValue && Column?.EditType != EditType.DatePickerEdit && Column?.ValueType == typeof(DateTime))
+{
+    <SfDateTimePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="DateTime?" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode="true"
+                      Value="@((DateTime?)null)" ValueChanged="@ValueChanged" Enabled="@(PreventAddForm ? false : Enabled)" @attributes="attributes">
+        <DateTimePickerEvents TValue="DateTime?" ValueChange="@ValueChange"></DateTimePickerEvents>
+    </SfDateTimePicker>
+}
+else if (IsMixedValue && Column?.EditType != EditType.DatePickerEdit && Column?.ValueType == typeof(DateTimeOffset))
+{
+    <SfDateTimePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="DateTimeOffset?" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode="true"
+                      Value="@((DateTimeOffset?)null)" ValueChanged="@ValueChanged" Enabled="@(PreventAddForm ? false : Enabled)" @attributes="attributes">
+        <DateTimePickerEvents TValue="DateTimeOffset?" ValueChange="@ValueChange"></DateTimePickerEvents>
+    </SfDateTimePicker>
+}
+else if (Column != null && Column.EditType == EditType.DatePickerEdit)
 {
     if (Column.ValueType == typeof(DateTime?))
     {
@@ -118,14 +153,13 @@ else
             };
         }
 
-            Value = Parent?.PropHelper?.GetObject(Column?.Field!, RowData!)!;
+            var value = Parent?.PropHelper?.GetObject(Column?.Field!, RowData!);
+            Value = IsMixedValue ? null : value;
     }
 
-    internal void ValueChange<T>(ChangedEventArgs<T> args)
+    internal Task ValueChange<T>(ChangedEventArgs<T> args)
     {
-        Value = args.Value!;
-        if (Parent != null && Parent.EditModule != null)
-        Parent.EditModule.SetValue<T>(args.Value, Column?.Field!);
+        return SetEditorValue(args.Value);
     }
 }
 

@@ -40,6 +40,17 @@ namespace Syncfusion.Blazor.Grids
 
         private List<GridAggregateColumn>? _columns { get; set; }
 
+        internal static GridAggregate CreateToolPanelAggregate()
+        {
+            return new GridAggregate { Columns = new List<GridAggregateColumn>() };
+        }
+
+        internal void AddToolPanelColumn(GridAggregateColumn column)
+        {
+            Columns ??= new List<GridAggregateColumn>();
+            Columns.Add(column);
+        }
+
         /// <summary>
         /// Updates the child properties of the aggregate based on the specified key.
         /// </summary>

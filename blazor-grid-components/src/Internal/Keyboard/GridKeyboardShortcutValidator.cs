@@ -81,9 +81,7 @@ namespace Syncfusion.Blazor.Grids.Internal
             // Phases 11 / 12 / 16 / 17 (append-only)
             { GridKeyboardAction.Copy,                  new[] { GridKeyboardScope.Common } },
             { GridKeyboardAction.CopyWithHeaders,       new[] { GridKeyboardScope.Common } },
-            { GridKeyboardAction.Paste,                 new[] { GridKeyboardScope.Common } },
-            { GridKeyboardAction.Undo,                  new[] { GridKeyboardScope.DataCell } },
-            { GridKeyboardAction.Redo,                  new[] { GridKeyboardScope.DataCell } },
+            { GridKeyboardAction.Paste,                 new[] { GridKeyboardScope.Common } },    
             { GridKeyboardAction.SelectRowRange,        new[] { GridKeyboardScope.DataCell, GridKeyboardScope.GroupRow, GridKeyboardScope.DetailRow } },
             // ExtendSelection is mouse-driven only (Shift+Click / Ctrl+Click).
             // We still register an allowed scope for the rare case where a future

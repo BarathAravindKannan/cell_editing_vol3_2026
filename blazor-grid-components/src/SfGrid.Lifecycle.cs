@@ -146,6 +146,7 @@ namespace Syncfusion.Blazor.Grids
             // Handle server side property change or external property change
             if (PropertyChanges.Count > 0)
             {
+                bool isDataSourceChanged = IsRendered && PropertyChanges.ContainsKey(nameof(DataSource));
                 bool isNeedClientFrozenHeight = false;
                 if(VirtualScrollModule != null)
                 {
@@ -265,6 +266,10 @@ namespace Syncfusion.Blazor.Grids
                 if (!Reset && (keys.Any(p => GridUtils.IsRefreshable(p) || string.Equals(p, nameof(AutoSpan), StringComparison.Ordinal)) || isNeedClientFrozenHeight))
                 {
                     await ModelChanged(new ActionEventArgs<TValue>() { RequestType = Action.Refresh }).ConfigureAwait(true);
+                    if (isDataSourceChanged)
+                    {
+                        await UpdateLiveRegionAnnouncement(nameof(DataSource)).ConfigureAwait(true);
+                    }
                 }
             }
             EnsurePagerDropdown();
@@ -532,6 +537,8 @@ namespace Syncfusion.Blazor.Grids
             _clipMode = ClipMode;
             UpdateChildProperties(nameof(AdvancedFilterSettings), AdvancedFilterSettings!);
             UpdateChildProperties(nameof(ColumnChooserSettings), ColumnChooserSettings!);
+            _enableToolPanel = EnableToolPanel;
+            UpdateChildProperties("ToolPanelSettings", _toolPanelSettings!);
             _columnMenuItems = ColumnMenuItems;
             _columnQueryMode = ColumnQueryMode;
             _columns = Columns;
@@ -543,6 +550,7 @@ namespace Syncfusion.Blazor.Grids
             _enableAltRow = EnableAltRow;
             _enableAutoFill = EnableAutoFill;
             _enableColumnVirtualization = EnableColumnVirtualization;
+            _enableDomVirtualization = EnableDomVirtualization;
             _enableHover = EnableHover;
             _enablePersistence = EnablePersistence;
             _enableRtl = EnableRtl;
@@ -621,6 +629,7 @@ namespace Syncfusion.Blazor.Grids
             AllowTextWrap = _allowTextWrap = await UpdateProperty(nameof(AllowTextWrap), AllowTextWrap, _allowTextWrap).ConfigureAwait(true);
             ClipMode = _clipMode = await UpdateProperty(nameof(ClipMode), ClipMode, _clipMode).ConfigureAwait(true);
             ColumnChooserSettings = _columnChooserSettings = await UpdateProperty(nameof(ColumnChooserSettings), ColumnChooserSettings, _columnChooserSettings).ConfigureAwait(true);
+            EnableToolPanel = _enableToolPanel = await UpdateProperty(nameof(EnableToolPanel), EnableToolPanel, _enableToolPanel).ConfigureAwait(true);
             ColumnMenuItems = _columnMenuItems = await UpdateProperty(nameof(ColumnMenuItems), ColumnMenuItems, _columnMenuItems!).ConfigureAwait(true);
             ColumnQueryMode = _columnQueryMode = await UpdateProperty(nameof(ColumnQueryMode), ColumnQueryMode, _columnQueryMode).ConfigureAwait(true);
             if (PivotColumns != null && PivotColumns.Count > 0 && PivotColumns.Count != Columns!.Count && IsRendered)
@@ -639,6 +648,7 @@ namespace Syncfusion.Blazor.Grids
             EnableAltRow = _enableAltRow = await UpdateProperty(nameof(EnableAltRow), EnableAltRow, _enableAltRow).ConfigureAwait(true);
             EnableAutoFill = _enableAutoFill = await UpdateProperty(nameof(EnableAutoFill), EnableAutoFill, _enableAutoFill).ConfigureAwait(true);
             EnableColumnVirtualization = _enableColumnVirtualization = await UpdateProperty(nameof(EnableColumnVirtualization), EnableColumnVirtualization, _enableColumnVirtualization).ConfigureAwait(true);
+            EnableDomVirtualization = _enableDomVirtualization = await UpdateProperty(nameof(EnableDomVirtualization), EnableDomVirtualization, _enableDomVirtualization).ConfigureAwait(true);
             EnableHover = _enableHover = await UpdateProperty(nameof(EnableHover), EnableHover, _enableHover).ConfigureAwait(true);
             EnablePersistence = _enablePersistence = await UpdateProperty(nameof(EnablePersistence), EnablePersistence, _enablePersistence).ConfigureAwait(true);
             EnableRtl = _enableRtl = await UpdateProperty(nameof(EnableRtl), EnableRtl, _enableRtl).ConfigureAwait(true) || SyncfusionService.options.EnableRtl;
@@ -653,6 +663,7 @@ namespace Syncfusion.Blazor.Grids
             Height = (_height = await UpdateProperty(nameof(Height), Height, _height).ConfigureAwait(true))!;
             HierarchyPrintMode = _hierarchyPrintMode = await UpdateProperty(nameof(HierarchyPrintMode), HierarchyPrintMode, _hierarchyPrintMode).ConfigureAwait(true);
             PageSettings = _pageSettings = await UpdateProperty(nameof(PageSettings), PageSettings, _pageSettings!).ConfigureAwait(true);
+            DomVirtualizationSettings = _domVirtualizationSettings = await UpdateProperty(nameof(DomVirtualizationSettings), DomVirtualizationSettings, _domVirtualizationSettings).ConfigureAwait(true);
             PrintMode = _printMode = await UpdateProperty(nameof(PrintMode), PrintMode, _printMode).ConfigureAwait(true);
             Query = _query = await UpdateProperty(nameof(Query), Query, _query!).ConfigureAwait(true);
             RowDropSettings = _rowDropSettings = await UpdateProperty(nameof(RowDropSettings), RowDropSettings, _rowDropSettings!).ConfigureAwait(true);

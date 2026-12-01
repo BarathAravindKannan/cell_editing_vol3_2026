@@ -1,0 +1,365 @@
+@namespace Syncfusion.Blazor.Grids.Internal
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@using Syncfusion.Blazor.Navigations
+@using Syncfusion.Blazor.Buttons
+@using Syncfusion.Blazor.Grids.Internal.Editors
+@typeparam TValue
+
+@if (Parent != null && Parent.EnableToolPanel && _panels.Count > 0)
+{
+    <div class="@GetRootClass()" data-sf-style="@GetRootStyle()" @onkeydown="OnKeyDownAsync">
+        <div class="e-toolpanel-wrap" id="@GetWrapDomId()">
+            <SfSidebar ID="@GetSidebarDomId()" Type="SidebarType.Over" Target="@($"#{GetWrapDomId()}")"
+                       Position="@(IsDockedLeft() ? SidebarPosition.Left : SidebarPosition.Right)"
+                       Width="@GetSidebarWidth()" IsOpen="@(OpenedPanel != null)" Animate="false" ShowBackdrop="false"
+                       CloseOnDocumentClick="false" EnableGestures="false" EnableRtl="@Parent.EnableRtl"
+                       class="e-toolpanel-content" aria-hidden="@(OpenedPanel != null ? "false" : "true")">
+                @if (OpenedPanel != null)
+                {
+                    <div class="e-toolpanel-tabpanel" role="tabpanel" id="@GetPanelDomId(OpenedPanel)" aria-labelledby="@GetTabDomId(OpenedPanel)" tabindex="-1" @ref="_panelElement">
+                        @if (OpenedPanel.Type == ToolPanelType.Columns)
+                        {
+                            <div class="e-toolpanel-body e-toolpanel-columns-panel">
+                                <Syncfusion.Blazor.Inputs.SfTextBox @ref="_searchInputComponent" CssClass="e-toolpanel-search e-input"
+                                                                   type="Syncfusion.Blazor.Inputs.InputType.Text"
+                                                                   placeholder="@Localizer?.GetText(GridLocaleKeys.Search)"
+                                                                   aria-label="@Localizer?.GetText(GridLocaleKeys.Search)"
+                                                                   Value="@_searchText" @oninput="OnSearchInput" />
+                                <div class="e-toolpanel-column-content">
+                                    <div class="e-toolpanel-select-all">
+                                        <SfCheckBox Label="@(Localizer?.GetText(GridLocaleKeys.SelectAll) ?? "Select All")" Checked="@AreAllListedColumnsVisible()"
+                                                    Indeterminate="@AreSomeListedColumnsVisible()"
+                                                    Disabled="@(!GetListedColumns().Any())" EnableRtl="@Parent.EnableRtl"
+                                                    ValueChange="@(async (ChangeEventArgs<bool> _) => await ToggleListedColumnsVisibilityAsync())"></SfCheckBox>
+                                    </div>
+                                    <ul class="e-toolpanel-columns" role="group">
+                                        @foreach (var column in GetListedColumns())
+                                        {
+                                            var current = column;
+                                            <li class="e-toolpanel-column" @key="current.Uid" draggable="@GetColumnDraggable(current)"
+                                                @ondragstart="() => OnColumnDragStart(current)" @ondragend="OnColumnDragEnd" @ondragover:preventDefault
+                                                @ondrop="async () => await OnColumnDropAsync(current)">
+                                                <SfCheckBox ID="@GetToolPanelColumnCheckboxId(current)" CssClass="e-toolpanel-column-checkbox" Label="" Checked="@current.Visible"
+                                                            Disabled="@IsColumnToggleDisabled(current)" EnableRtl="@Parent.EnableRtl"
+                                                            ValueChange="@(async (ChangeEventArgs<bool> args) => await OnColumnToggleAsync(current, args.Checked))"></SfCheckBox>
+                                                @if (IsColumnDraggable() && !string.IsNullOrEmpty(current.Field))
+                                                {
+                                                    <SfButton Type="button" CssClass="e-toolpanel-drag-handle"
+                                                              aria-label="@($"{L("ToolPanelSelectColumn", "Select")} {GetToolPanelColumnLabel(current)} {L("ToolPanelForGroupingOrAggregation", "for grouping or aggregation")}")"
+                                                              aria-pressed="@(_draggedColumnField == current.Field ? "true" : "false")"
+                                                              tabindex="-1"
+                                                              @onclick="() => SelectColumnForDrop(current)">
+                                                        <span class="e-toolpanel-drag-icon" aria-hidden="true"></span>
+                                                    </SfButton>
+                                                }
+                                                <label class="e-toolpanel-column-label" for="@GetToolPanelColumnCheckboxId(current)">@GetToolPanelColumnLabel(current)</label>
+                                            </li>
+                                        }
+                                    </ul>
+                                </div>
+                                @if (ShowGroupArea() || ShowValuesArea() || IsSelectedColumnForDrop)
+                                {
+                                    <div class="e-toolpanel-drop-areas">
+                                        @if (IsSelectedColumnForDrop)
+                                        {
+                                            <div class="e-toolpanel-drop-status" role="status" aria-live="polite">
+                                                @($"{GetSelectedDropColumnLabel()} {L("ToolPanelSelectedForDrop", "selected. Choose a destination.")}")
+                                            </div>
+                                        }
+                                        @if (ShowGroupArea())
+                                        {
+                                            <section class="e-toolpanel-drop-section">
+                                                <h4 class="e-toolpanel-section-title"><span class="e-icons e-group-icon" aria-hidden="true"></span><span>@L("ToolPanelRowGroups", "Row Groups")</span></h4>
+                                                <div class="e-toolpanel-dropzone e-toolpanel-groups" @ondragover:preventDefault @ondrop="DropColumnToGroupAsync">
+                                                    @foreach (var field in GetGroupedFields())
+                                                    {
+                                                        var current = field;
+                                                        <div class="e-toolpanel-chip" @key="current">
+                                                            <span>@GetColumnHeader(current)</span>
+                                                            <SfButton Type="button" CssClass="e-flat e-toolpanel-chip-remove"
+                                                                      aria-label="@($"{L("ToolPanelRemove", "Remove")} {GetColumnHeader(current)} {L("ToolPanelFromGrouping", "from grouping")}")"
+                                                                      @onclick="async () => await UngroupColumnAsync(current)">×</SfButton>
+                                                        </div>
+                                                    }
+                                                    @if (!GetGroupedFields().Any())
+                                                    {
+                                                        <span>@L("ToolPanelDragToGroup", "Drag columns here to group")</span>
+                                                    }
+                                                    @if (IsSelectedColumnForDrop)
+                                                    {
+                                                        <SfButton Type="button" CssClass="e-toolpanel-drop-action"
+                                                                  aria-label="@($"{L("ToolPanelAdd", "Add")} {GetSelectedDropColumnLabel()} {L("ToolPanelToRowGroups", "to Row Groups")}")"
+                                                                  @onclick="DropColumnToGroupAsync">
+                                                            @L("ToolPanelAddSelectedColumn", "Add selected column")
+                                                        </SfButton>
+                                                    }
+                                                </div>
+                                            </section>
+                                        }
+                                        @if (ShowValuesArea())
+                                        {
+                                            <section class="e-toolpanel-drop-section">
+                                                <h4 class="e-toolpanel-section-title"><span class="e-icons e-sum" aria-hidden="true"></span><span>@L("ToolPanelValues", "Values")</span></h4>
+                                                <div class="e-toolpanel-dropzone e-toolpanel-values" @ondragover:preventDefault @ondrop="AddAggregateFromDropAsync">
+                                                    @foreach (var column in GetAggregateColumns())
+                                                    {
+                                                        var current = column;
+                                                        <div class="e-toolpanel-chip" @key="current">
+                                                            <span>@GetColumnHeader(current.Field!)</span>
+                                                            <SfButton Type="button" CssClass="e-flat e-toolpanel-chip-remove"
+                                                                      aria-label="@($"{L("ToolPanelRemove", "Remove")} {current.Field} {L("ToolPanelAggregate", "aggregate")}")"
+                                                                      @onclick="async () => await RemoveAggregateAsync(current)">×</SfButton>
+                                                        </div>
+                                                    }
+                                                    @if (!GetAggregateColumns().Any())
+                                                    {
+                                                        <span>@L("ToolPanelDragToAggregate", "Drag columns here to aggregate")</span>
+                                                    }
+                                                    @if (IsSelectedColumnForDrop)
+                                                    {
+                                                        <SfButton Type="button" CssClass="e-toolpanel-drop-action"
+                                                                  aria-label="@($"{L("ToolPanelAdd", "Add")} {GetSelectedDropColumnLabel()} {L("ToolPanelToValues", "to Values")}")"
+                                                                  @onclick="AddAggregateFromDropAsync">
+                                                            @L("ToolPanelAddSelectedColumn", "Add selected column")
+                                                        </SfButton>
+                                                    }
+                                                </div>
+                                            </section>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else if (OpenedPanel.Type == ToolPanelType.Filters)
+                        {
+                            <div class="e-toolpanel-body e-toolpanel-filters">
+                                @if (!Parent.AllowFiltering)
+                                {
+                                    <div class="e-toolpanel-empty">@L("ToolPanelFilteringDisabled", "Filtering is not enabled.")</div>
+                                }
+                                else if (!GetFilterableColumns().Any())
+                                {
+                                    <div class="e-toolpanel-empty">@L("ToolPanelNoFilterableColumns", "No filterable columns.")</div>
+                                }
+                                else
+                                {
+                                    <Syncfusion.Blazor.Inputs.SfTextBox @ref="_searchInputComponent"
+                                                                       CssClass="e-toolpanel-search e-toolpanel-filter-search e-input"
+                                                                       type="Syncfusion.Blazor.Inputs.InputType.Search"
+                                                                       placeholder="@Localizer?.GetText(GridLocaleKeys.SearchColumns)"
+                                                                       aria-label="@Localizer?.GetText(GridLocaleKeys.SearchColumns)"
+                                                                       Value="@_filterSearchText" @oninput="OnFilterSearchInput" />
+                                    @if (!GetFilterColumns().Any())
+                                    {
+                                        <div class="e-toolpanel-empty">@L("ToolPanelNoMatchingColumns", "No matching columns.")</div>
+                                    }
+                                    else
+                                    {
+                                        <SfAccordion ExpandMode="ExpandMode.Multiple">
+                                            <AccordionItems>
+                                                @foreach (var column in GetFilterColumns())
+                                                {
+                                                    var current = column;
+                                                    <AccordionItem @key="@($"{current.Uid}-{GetFilterItemVersion(current)}")" Header="@(current.HeaderText ?? current.Field)">
+                                                        <HeaderTemplate>
+                                                            <span class="e-toolpanel-filter-header" id="@($"{current.Uid}_toolpanel-filter-header")">
+                                                                <span>@(current.HeaderText ?? current.Field)</span>
+                                                                @if (HasActiveFilter(current))
+                                                                {
+                                                                    <span class="e-toolpanel-filter-mark e-icons e-icon-filter e-filtered" aria-label="Filtered" title="Filtered"></span>
+                                                                }
+                                                            </span>
+                                                        </HeaderTemplate>
+                                                        <ContentTemplate>
+                                                            <div class="e-toolpanel-filter-content">
+                                                                @if (GetToolPanelFilterType(current) == Syncfusion.Blazor.Grids.FilterType.Menu)
+                                                                {
+                                                                    <FilterMenuRenderer TContent="TValue" Column="current" ToolPanelMode="true" />
+                                                                }
+                                                                else
+                                                                {
+                                                                    <FilterCheckBoxRenderer TContent="TValue" Column="current" ToolPanelMode="true" />
+                                                                }
+                                                            </div>
+                                                        </ContentTemplate>
+                                                    </AccordionItem>
+                                                }
+                                            </AccordionItems>
+                                        </SfAccordion>
+                                    }
+                                }
+                            </div>
+                        }
+                        else if (OpenedPanel.Type == ToolPanelType.Edit)
+                        {
+                            <div class="e-toolpanel-body e-toolpanel-edit">
+                                @if (GetEditSelectionMessage() is string editSelectionMessage)
+                                {
+                                    <div class="e-toolpanel-empty e-toolpanel-empty-state"><span class="e-toolpanel-empty-icon e-icons e-edit" aria-hidden="true"></span><span class="e-toolpanel-empty-title">@editSelectionMessage</span></div>
+                                }
+                                else if (_editingRecord != null)
+                                {
+                                    <div class="e-toolpanel-edit-details">
+                                        @if (_isEditing && _editDraft != null && _editContext != null)
+                                        {
+                                            <CascadingValue Value="_toolPanelEditorContext">
+                                                <EditForm EditContext="@_editContext" @key="_editFormKey">
+                                                    @if (Parent.EditSettings?.Validator != null)
+                                                    {
+                                                        @Parent.EditSettings.Validator(new ValidatorTemplateContext
+                                                        {
+                                                            Data = _editDraft,
+                                                            EditContext = _editContext,
+                                                            ShowValidationMessage = ShowEditValidationMessage
+                                                        })
+                                                    }
+                                                    else
+                                                    {
+                                                        <DataAnnotationsValidator />
+                                                        <ColumnsValidator T="TValue" ToolPanelMode="true"
+                                                                          ValidationRules="@Parent.EditModule?.ValidationRules()"
+                                                                          OnValidated="OnToolPanelEditValidation" />
+                                                    }
+                                                    @if (Parent.EditSettings?.Template != null && _editingRecords.Count == 1)
+                                                    {
+                                                        <SfAccordion ExpandMode="ExpandMode.Single" LoadOnDemand="false">
+                                                            <AccordionItems>
+                                                                <AccordionItem Header="@L("ToolPanelEditRecordDetails", "Edit Record Details")" Expanded="true">
+                                                                    <ContentTemplate>@Parent.EditSettings.Template(_editDraft)</ContentTemplate>
+                                                                </AccordionItem>
+                                                            </AccordionItems>
+                                                        </SfAccordion>
+                                                    }
+                                                    else
+                                                    {
+                                                        <SfAccordion ExpandMode="ExpandMode.Multiple" LoadOnDemand="false">
+                                                            <AccordionItems>
+                                                                @foreach (var section in GetEditSections())
+                                                                {
+                                                                    var currentSection = section;
+                                                                    <AccordionItem Header="@(currentSection.Header ?? L("ToolPanelEditRecordDetails", "Edit Record Details"))" Expanded="true">
+                                                                        <ContentTemplate>
+                                                                            <div class="e-toolpanel-edit-fields">
+                                                                                @foreach (var column in currentSection.Columns)
+                                                                                {
+                                                                                var current = column;
+                                                                                var isEditable = IsEditFieldEditable(current);
+                                                                                var useEditTemplate = isEditable && current.EditTemplate != null &&
+                                                                                    (_editingRecords.Count == 1 || !IsEditFieldMixed(current));
+                                                                                <div class="e-toolpanel-edit-field">
+                                                                                    @if (isEditable && !useEditTemplate)
+                                                                                    {
+                                                                                        <label for="@GetEditFieldInputId(current)">@(current.HeaderText ?? current.Field)</label>
+                                                                                    }
+                                                                                    else
+                                                                                    {
+                                                                                        <span>@(current.HeaderText ?? current.Field)</span>
+                                                                                    }
+                                                                                    @if (useEditTemplate)
+                                                                                    {
+                                                                                        @current.EditTemplate!(_editDraft)
+                                                                                    }
+                                                                                    else if (GetEditType(current) == EditType.NumericEdit)
+                                                                                    {
+                                                                                        <div class="e-toolpanel-live-input" @oninput="@(async (Microsoft.AspNetCore.Components.ChangeEventArgs args) => await OnLiveEditInputAsync(current, args))"><NumericEditCell TCell="TValue" Column="current" RowData="_editDraft" /></div>
+                                                                                    }
+                                                                                    else if (GetEditType(current) == EditType.DropDownEdit)
+                                                                                    {
+                                                                                        <DropDownEditCell TCell="TValue" Column="current" RowData="_editDraft" />
+                                                                                    }
+                                                                                    else if (GetEditType(current) == EditType.BooleanEdit)
+                                                                                    {
+                                                                                        <BooleanEditCell T="TValue" Column="current" RowData="_editDraft" />
+                                                                                    }
+                                                                                    else if (GetEditType(current) == EditType.DatePickerEdit || GetEditType(current) == EditType.DateTimePickerEdit)
+                                                                                    {
+                                                                                        <div class="e-toolpanel-live-input" @oninput="@(async (Microsoft.AspNetCore.Components.ChangeEventArgs args) => await OnLiveEditInputAsync(current, args))"><DatePickerEditCell TCell="TValue" Column="current" RowData="_editDraft" /></div>
+                                                                                    }
+                                                                                    else if (GetEditType(current) == EditType.TimePickerEdit)
+                                                                                    {
+                                                                                        <TimePickerEditCell TCell="TValue" Column="current" RowData="_editDraft" />
+                                                                                    }
+                                                                                    else
+                                                                                    {
+                                                                                        <TextBoxEditCell T="TValue" Column="current" RowData="_editDraft" />
+                                                                                    }
+                                                                                    @foreach (var validationMessage in GetEditFieldValidationMessages(current))
+                                                                                    {
+                                                                                        <div class="e-toolpanel-validation-message" role="alert">@validationMessage</div>
+                                                                                    }
+                                                                                </div>
+                                                                                }
+                                                                            </div>
+                                                                        </ContentTemplate>
+                                                                    </AccordionItem>
+                                                                }
+                                                            </AccordionItems>
+                                                        </SfAccordion>
+                                                    }
+                                                </EditForm>
+                                            </CascadingValue>
+                                        }
+                                        else
+                                        {
+                                            <SfAccordion ExpandMode="ExpandMode.Single">
+                                                <AccordionItems>
+                                                    <AccordionItem Header="@L("ToolPanelEditRecordDetails", "Edit Record Details")" Expanded="true">
+                                                        <ContentTemplate>
+                                                            <div class="e-toolpanel-edit-fields">
+                                                                @foreach (var column in GetEditColumns())
+                                                                {
+                                                                    var current = column;
+                                                                    <label class="e-toolpanel-edit-field">
+                                                                        <span>@(current.HeaderText ?? current.Field)</span>
+                                                                        <span>@GetEditDisplayValue(current)</span>
+                                                                    </label>
+                                                                }
+                                                            </div>
+                                                            @if (Parent.EditSettings?.AllowEditing != true)
+                                                            {
+                                                                <div class="e-toolpanel-empty">@L("ToolPanelEditingDisabled", "Editing is not enabled.")</div>
+                                                            }
+                                                            else if (!IsEditModeSupported())
+                                                            {
+                                                                <div class="e-toolpanel-empty">@L("ToolPanelEditUnsupportedMode", "The Edit panel is not available in this edit mode.")</div>
+                                                            }
+                                                        </ContentTemplate>
+                                                    </AccordionItem>
+                                                </AccordionItems>
+                                            </SfAccordion>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="e-toolpanel-body e-toolpanel-custom">
+                                @OpenedPanel.GridToolPanelTemplate
+                            </div>
+                        }
+                    </div>
+                }
+            </SfSidebar>
+        </div>
+        <div class="@(Parent.ToolPanelConfiguration?.HideButtons == true ? "e-toolpanel-strip e-toolpanel-strip-hidden" : "e-toolpanel-strip")" role="tablist" aria-orientation="vertical" aria-label="Tool panels" tabindex="-1" @ref="_tabListElement" @onkeydown="OnStripKeyDownAsync">
+            @foreach (var panel in _panels)
+            {
+                var current = panel;
+                var active = OpenedPanel == current;
+                <SfButton Type="button" CssClass="@($"e-toolpanel-btn{(active ? " e-active" : string.Empty)}")"
+                          id="@GetTabDomId(current)" role="tab"
+                          aria-selected="@(active ? "true" : "false")"
+                          tabindex="@(active || (OpenedPanel == null && current == _panels[0]) ? "0" : "-1")"
+                          aria-controls="@(active ? GetPanelDomId(current) : null)"
+                          title="@current.Tooltip" data-panel="@current.Id"
+                          @onclick="@(async () => await OnButtonClickAsync(current))">
+                    <span class="e-toolpanel-icon e-icons @current.IconCss" aria-hidden="true"></span>
+                    <span class="e-toolpanel-text">@current.HeaderText</span>
+                </SfButton>
+            }
+        </div>
+        <div id="@($"{Parent.ID}_toolpanel_filter_menu_target")" class="e-excelfilter"></div>
+    </div>
+}

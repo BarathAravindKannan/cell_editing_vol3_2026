@@ -529,6 +529,55 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         public static string ClearSearch => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.ClearSearch);
 
+        /// <summary>
+        /// Live region announcement: grid state (row and column counts).
+        /// Used for Search and Filter announcements, and as the fallback when a specific message is unavailable.
+        /// Format: "Grid with {0} rows and {1} columns".
+        /// </summary>
+        public static string LiveRegionGridState => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionGridState);
+
+        /// <summary>
+        /// Live region announcement: row added in Normal or Dialog edit mode.
+        /// Format: "Row added. Grid with {0} rows and {1} columns".
+        /// </summary>
+        public static string LiveRegionRowAdded => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowAdded);
+
+        /// <summary>
+        /// Live region announcement: a single row deleted in Normal or Dialog edit mode.
+        /// Format: "Row deleted. Grid with {0} rows and {1} columns".
+        /// </summary>
+        public static string LiveRegionRowDeleted => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowDeleted);
+
+        /// <summary>
+        /// Live region announcement: multiple rows deleted in Normal or Dialog edit mode.
+        /// Format: "Rows deleted. Grid with {0} rows and {1} columns".
+        /// </summary>
+        public static string LiveRegionRowsDeleted => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowsDeleted);
+
+        /// <summary>
+        /// Live region announcement: one row added in Batch or Cell edit mode.
+        /// Format: "1 row added".
+        /// </summary>
+        public static string LiveRegionRowAddedCount => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowAddedCount);
+
+        /// <summary>
+        /// Live region announcement: multiple rows added in Batch or Cell edit mode.
+        /// Format: "{0} rows added".
+        /// </summary>
+        public static string LiveRegionRowsAddedCount => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowsAddedCount);
+
+        /// <summary>
+        /// Live region announcement: one row deleted in Batch or Cell edit mode.
+        /// Format: "1 row deleted".
+        /// </summary>
+        public static string LiveRegionRowDeletedCount => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowDeletedCount);
+
+        /// <summary>
+        /// Live region announcement: multiple rows deleted in Batch or Cell edit mode.
+        /// Format: "{0} rows deleted".
+        /// </summary>
+        public static string LiveRegionRowsDeletedCount => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.LiveRegionRowsDeletedCount);
+
         public static string Columnchooser => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.Columnchooser);
 
         public static string Save => GridLocaleKeys.Prefix + nameof(GridLocaleKeys.Save);

@@ -106,11 +106,111 @@ namespace Syncfusion.Blazor.Grids
         private List<GridColumn> FrozenColumn { get; set; } = new List<GridColumn>();
         private List<GridColumn> MovableColumn { get; set; } = new List<GridColumn>();
         private List<GridColumn> FrozenRightColumn { get; set; } = new List<GridColumn>();
+        private string? _liveRegionMessageKey;
+        private int _liveRegionRowCount;
+        private int _liveRegionColumnCount;
+        private int _liveRegionOperationCount;
+        private bool _liveRegionUsesOperationCount;
+        private bool _liveRegionHasMessage;
+
+        private string LiveRegionMessage
+        {
+            get
+            {
+                if (!_liveRegionHasMessage || string.IsNullOrEmpty(_liveRegionMessageKey))
+                {
+                    return string.Empty;
+                }
+
+                string template = Localizer?.GetText(_liveRegionMessageKey) ?? string.Empty;
+                if (string.IsNullOrEmpty(template) || string.Equals(template, _liveRegionMessageKey, StringComparison.Ordinal))
+                {
+                    template = Localizer?.GetText(GridLocaleKeys.LiveRegionGridState) ?? string.Empty;
+                    return string.Format(CultureInfo.CurrentCulture, template, _liveRegionRowCount, _liveRegionColumnCount);
+                }
+
+                if (_liveRegionUsesOperationCount)
+                {
+                    string gridStateTemplate = Localizer?.GetText(GridLocaleKeys.LiveRegionGridState) ?? string.Empty;
+                    string operationMessage = string.Format(CultureInfo.CurrentCulture, template, _liveRegionOperationCount);
+                    string gridStateMessage = string.Format(CultureInfo.CurrentCulture, gridStateTemplate, _liveRegionRowCount, _liveRegionColumnCount);
+                    return string.Concat(operationMessage, ". ", gridStateMessage);
+                }
+
+                return string.Format(CultureInfo.CurrentCulture, template, _liveRegionRowCount, _liveRegionColumnCount);
+            }
+        }
 
         //This property is use for SerializeModel method jsonSerializeOptions
         private static readonly JsonSerializerOptions _serializeModelJsonSettings = new JsonSerializerOptions() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
         #endregion
+
+        /// <summary>
+        /// Publishes a localized status message to the grid live region for assistive technologies.
+        /// The region is cleared and re-rendered so that repeated identical messages are announced again.
+        /// </summary>
+        /// <param name="action">The completed action: DataSource, Searching, Filtering, ClearFiltering, Add, Delete, BatchAdd or BatchDelete.</param>
+        /// <param name="operationCount">The number of rows added or deleted; used for Batch and Cell edit messages and singular/plural selection.</param>
+        /// <returns>A <see cref="Task"/> that completes after the live region has been re-rendered.</returns>
+        internal async Task UpdateLiveRegionAnnouncement(string action, int operationCount = 1)
+        {
+            string? messageKey = null;
+            bool useOperationCount = false;
+            if (string.Equals(action, nameof(DataSource), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(action, nameof(Action.Searching), StringComparison.OrdinalIgnoreCase))
+            {
+                messageKey = GridLocaleKeys.LiveRegionGridState;
+            }
+            else if ((string.Equals(action, nameof(Action.Filtering), StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(action, nameof(Action.ClearFiltering), StringComparison.OrdinalIgnoreCase)) && AllowFiltering)
+            {
+                messageKey = GridLocaleKeys.LiveRegionGridState;
+            }
+            else if (string.Equals(action, "Add", StringComparison.OrdinalIgnoreCase) && EditSettings?.AllowAdding == true)
+            {
+                useOperationCount = EditSettings.Mode == EditMode.Cell;
+                messageKey = useOperationCount
+                    ? operationCount > 1 ? GridLocaleKeys.LiveRegionRowsAddedCount : GridLocaleKeys.LiveRegionRowAddedCount
+                    : GridLocaleKeys.LiveRegionRowAdded;
+            }
+            else if (string.Equals(action, "BatchAdd", StringComparison.OrdinalIgnoreCase) && EditSettings?.AllowAdding == true)
+            {
+                useOperationCount = true;
+                messageKey = operationCount > 1 ? GridLocaleKeys.LiveRegionRowsAddedCount : GridLocaleKeys.LiveRegionRowAddedCount;
+            }
+            else if (string.Equals(action, nameof(Action.Delete), StringComparison.OrdinalIgnoreCase) && EditSettings?.AllowDeleting == true)
+            {
+                useOperationCount = EditSettings.Mode == EditMode.Cell;
+                messageKey = useOperationCount
+                    ? operationCount > 1 ? GridLocaleKeys.LiveRegionRowsDeletedCount : GridLocaleKeys.LiveRegionRowDeletedCount
+                    : operationCount > 1 ? GridLocaleKeys.LiveRegionRowsDeleted : GridLocaleKeys.LiveRegionRowDeleted;
+            }
+            else if (string.Equals(action, "BatchDelete", StringComparison.OrdinalIgnoreCase) && EditSettings?.AllowDeleting == true)
+            {
+                useOperationCount = true;
+                messageKey = operationCount > 1 ? GridLocaleKeys.LiveRegionRowsDeletedCount : GridLocaleKeys.LiveRegionRowDeletedCount;
+            }
+
+            if (messageKey == null)
+            {
+                return;
+            }
+
+            _liveRegionMessageKey = messageKey;
+            _liveRegionRowCount = TotalItemCount;
+            _liveRegionColumnCount = Columns?.Count(column =>
+                column.Visible &&
+                !string.IsNullOrEmpty(column.Field) &&
+                (column.Commands == null || column.Commands.Count == 0)) ?? 0;
+            _liveRegionOperationCount = operationCount;
+            _liveRegionUsesOperationCount = useOperationCount;
+            _liveRegionHasMessage = false;
+            await InvokeAsync(StateHasChanged).ConfigureAwait(true);
+            await Task.Yield();
+            _liveRegionHasMessage = true;
+            await InvokeAsync(StateHasChanged).ConfigureAwait(true);
+        }
 
         #region Internal Properties
 
@@ -166,6 +266,8 @@ namespace Syncfusion.Blazor.Grids
         internal bool RequireLastRowBorder { get; set; }
 
         internal bool ShowHideEvent { get; set; } = true;
+
+        internal ToolPanelHost<TValue>? ToolPanelHostRef { get; set; }
 
         internal bool IsColumnMenuFilter { get; set; }
 
@@ -710,6 +812,11 @@ namespace Syncfusion.Blazor.Grids
                 classNames = $"{classNames} e-rtl";
             }
 
+            if (EnableToolPanel)
+            {
+                classNames = $"{classNames} e-toolpanel-enabled {(ToolPanelHostRef?.IsDockedLeftPublic() == true ? "e-toolpanel-dock-left" : "e-toolpanel-dock-right")}";
+            }
+
             if (RowHeight != 0)
             {
                 classNames = $"{classNames} e-grid-min-height";
@@ -789,6 +896,10 @@ namespace Syncfusion.Blazor.Grids
                 styleText = $"height:{GridUtils.FormarUnit(Height)};{styleText}";
             }
             styleText = $"width:{GridUtils.FormarUnit(Width)};{styleText}";
+            if (EnableToolPanel && ToolPanelHostRef != null)
+            {
+                styleText = $"{styleText}{ToolPanelHostRef.GetGridDockStyle()}";
+            }
 
             if (UnMatchedAttributes != null && UnMatchedAttributes.TryGetValue("style", out object? value))
             {
@@ -831,6 +942,7 @@ namespace Syncfusion.Blazor.Grids
         internal string GetTableStyles()
         {
             string defaultStyle = "border-collapse: separate; border-spacing: .25px;";
+            bool autoFitWidthSet = false;
 
             if (AutoFit)
             {
@@ -840,7 +952,7 @@ namespace Syncfusion.Blazor.Grids
                 {
                     if (columns.Any(column => string.IsNullOrWhiteSpace(column.Width) || column.Width == "auto" || column.Width.Contains('%', StringComparison.Ordinal)))
                     {
-                        return defaultStyle;
+                        return AddToolPanelTableMinWidth(defaultStyle);
                     }
                     double totalWidth = 0;
                     int properColumnWidth = 0;
@@ -849,7 +961,7 @@ namespace Syncfusion.Blazor.Grids
                         properColumnWidth = GridUtils.ConvertPxToInt(column.Width);
                         if (properColumnWidth == -1)
                         {
-                            return defaultStyle;
+                            return AddToolPanelTableMinWidth(defaultStyle);
                         }
                         totalWidth += properColumnWidth;
                     }
@@ -871,10 +983,21 @@ namespace Syncfusion.Blazor.Grids
                     if (totalWidth > 0)
                     {
                         defaultStyle += $" width: {totalWidth}px;";
+                        autoFitWidthSet = true;
                     }
                 }
             }
-            return defaultStyle;
+            return autoFitWidthSet ? defaultStyle : AddToolPanelTableMinWidth(defaultStyle);
+        }
+
+        private string AddToolPanelTableMinWidth(string styleText)
+        {
+            if (EnableToolPanel && ToolPanelHostRef?.ShouldPreserveGridTableWidth() == true)
+            {
+                styleText += " min-width: calc(100% + var(--e-toolpanel-size, 0px));";
+            }
+
+            return styleText;
         }
 
         #endregion

@@ -756,9 +756,7 @@ else if (RenderToolbar && Parent != null && (Parent.AllowFiltering || Parent.All
 
         if (args.Item.Id.Equals($"{Parent.ID}_columnchooser"))
         {
-            this.Parent.RenderColumnChooser = !this.Parent.RenderColumnChooser;
-            this.Parent.ShowChooser = true;
-            this.Parent.EventAggregator.Trigger("ColumnChooserComp", null!);
+            await Parent.OpenColumnChooserAsync().ConfigureAwait(true);
             return;
         }
 

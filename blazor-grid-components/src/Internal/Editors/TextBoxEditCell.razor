@@ -4,10 +4,20 @@
 
 @using Syncfusion.Blazor.Inputs
 
+@if (ToolPanelEditorContext == null)
+{
 <SfTextBox InputAttributes="InputAttr" ID="@FieldName" Value="@(Value?.ToString())" ValueChanged="ValueChanged" ValueExpression="StringExp" 
            Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType"
            Enabled="@(PreventAddForm ? false : Enabled)" ValueChange="ValueChange" @attributes="attributes">
 </SfTextBox>
+}
+else
+{
+<SfTextBox InputAttributes="InputAttr" ID="@FieldName" Value="@(Value?.ToString())" ValueChanged="ValueChanged" ValueExpression="StringExp" 
+           Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType"
+           Enabled="@(PreventAddForm ? false : Enabled)" Input="OnInput" ValueChange="ValueChange" @attributes="attributes">
+</SfTextBox>
+}
 
 
 @code{
@@ -29,11 +39,21 @@
                 { nameof(model.Multiline), model.Multiline }
             };
         }
-        Value = Parent?.PropHelper?.GetObject(Column?.Field!, RowData!)?.ToString()!;
+        var value = Parent?.PropHelper?.GetObject(Column?.Field!, RowData!);
+        Value = IsMixedValue ? null : value?.ToString();
+    }
+
+    internal Task OnInput(Syncfusion.Blazor.Inputs.InputEventArgs args)
+    {
+        return SetEditorValue<string?>(args.Value);
     }
 
     internal void ValueChange(Syncfusion.Blazor.Inputs.ChangedEventArgs args)
     {
+        if (ToolPanelEditorContext != null)
+        {
+            return;
+        }
         Value = args.Value;
         if (Parent?.EditModule is not null && !string.IsNullOrWhiteSpace(Column?.Field))
         {
@@ -41,4 +61,3 @@
         }
     }
 }
-

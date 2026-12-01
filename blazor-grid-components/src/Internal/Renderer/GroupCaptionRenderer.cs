@@ -329,8 +329,17 @@ namespace Syncfusion.Blazor.Grids.Internal
                     int frozenLeftColumns = columns.Count(column =>
                         column.Index < Parent.FrozenColumns ||
                         (column.IsFrozen && column.Freeze == FreezeDirection.Left));
-                    cell.ColSpan = remainingIndentColumns + frozenLeftColumns;
-                    Colspan = columns.Count - frozenLeftColumns;
+                    if (frozenLeftColumns == 0)
+                    {
+                        int captionColumnSpan = GetCaptionColumnSpan(columns, indent);
+                        cell.ColSpan = remainingIndentColumns + captionColumnSpan;
+                        Colspan = Math.Max(columns.Count - captionColumnSpan, 0);
+                    }
+                    else
+                    {
+                        cell.ColSpan = remainingIndentColumns + frozenLeftColumns;
+                        Colspan = Math.Max(columns.Count - frozenLeftColumns, 0);
+                    }
                 }
                 else
                 {
@@ -343,6 +352,27 @@ namespace Syncfusion.Blazor.Grids.Internal
                 Colspan = Math.Max(columns.Count - (cell.ColSpan ?? 0), 0);
             }
             return styleText;
+        }
+
+        private int GetCaptionColumnSpan(List<GridColumn> columns, int indent)
+        {
+            int gridWidth = Parent!.Width == "100%" || Parent.Width == "auto"
+                ? Parent.GroupModule!.GridOffsetWidth
+                : GridUtils.GetParsedWidth(Parent.Width);
+            int totalColumnWidth = 0;
+            int columnSpan = 0;
+
+            foreach (var gridColumn in columns)
+            {
+                int currentColumnWidth = GridUtils.GetParsedWidth(gridColumn.Width);
+                totalColumnWidth += currentColumnWidth;
+                if (currentColumnWidth != 0 && totalColumnWidth < gridWidth - indent)
+                {
+                    columnSpan++;
+                }
+            }
+
+            return Math.Max(columnSpan, 1);
         }
 
         private bool HasFrozenLeftPane()

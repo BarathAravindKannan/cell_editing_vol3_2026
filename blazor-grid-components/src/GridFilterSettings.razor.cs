@@ -166,50 +166,64 @@ namespace Syncfusion.Blazor.Grids
         private bool _showFilterBarOperator { get; set; }
 
         /// <summary>
-        /// Gets or sets a value indicating whether the checkbox value list
-        /// inside the <see cref="FilterType.Excel"/> and <see cref="FilterType.CheckBox"/>
-        /// filter dialogs is loaded in chunks as the user scrolls.
+        /// Gets or sets whether checkbox values in Excel and CheckBox filter
+        /// dialogs are loaded on demand as the user scrolls.
         /// </summary>
         /// <value>
-        /// <b>true</b> to enable on-demand (chunked) loading of the
-        /// filter-dialog checkbox list; otherwise <b>false</b>.
-        /// The default is <b>false</b> — existing customers see no change.
+        /// <see langword="true"/> to enable on-demand loading; otherwise,
+        /// <see langword="false"/>. The default is <see langword="false"/>.
         /// </value>
         /// <remarks>
-        /// Applies only to <see cref="FilterType.Excel"/> and
-        /// <see cref="FilterType.CheckBox"/>. <see cref="FilterType.FilterBar"/>
-        /// and <see cref="FilterType.Menu"/> ignore this setting. The chunk
-        /// size is controlled by <see cref="FilterDialogItemsCount"/>, and
-        /// may be overridden per request by
-        /// <c>FilterDialogOpeningEventArgs.FilterChoiceCount</c>. The data
-        /// source is the one already supplied for the filter distinct list
-        /// (e.g. <c>CheckboxListData</c> in <c>FilterDialogOpeningEventArgs</c>);
-        /// no new event is raised for the chunked requests.
+        /// This setting applies only to <see cref="FilterType.Excel"/> and
+        /// <see cref="FilterType.CheckBox"/> filter dialogs. It is ignored by
+        /// <see cref="FilterType.FilterBar"/> and <see cref="FilterType.Menu"/>.
+        /// The number of values loaded per request is controlled by
+        /// <see cref="ItemsCount"/>. A positive
+        /// <c>FilterDialogOpeningEventArgs.FilterChoiceCount</c> value overrides
+        /// that setting for the dialog.
         /// </remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <SfGrid TValue="Order" DataSource="@Orders" AllowFiltering="true">
+        ///     <GridFilterSettings Type="FilterType.Excel"
+        ///                         EnableInfiniteScrolling="true"
+        ///                         ItemsCount="100" />
+        /// </SfGrid>
+        /// ]]></code>
+        /// </example>
         [Parameter]
-        public bool EnableFilterDialogInfiniteScrolling { get; set; }
+        public bool EnableInfiniteScrolling { get; set; }
 
-        private bool _enableFilterDialogInfiniteScrolling { get; set; }
+        private bool _enableInfiniteScrolling { get; set; }
 
         /// <summary>
-        /// Gets or sets the chunk size (number of distinct values per
-        /// request) used by the filter-dialog checkbox list when
-        /// <see cref="EnableFilterDialogInfiniteScrolling"/> is <b>true</b>.
+        /// Gets or sets the number of distinct checkbox values loaded per
+        /// request when <see cref="EnableInfiniteScrolling"/> is
+        /// enabled.
         /// </summary>
         /// <value>
-        /// An integer ≥ 1. Values ≤ 0 are clamped to <b>50</b>, matching the
-        /// Syncfusion EJ2 default for <c>filterSettings.itemsCount</c>.
+        /// A positive number of values per request. The default is
+        /// <c>50</c>. Values less than or equal to zero use the default.
         /// </value>
         /// <remarks>
-        /// When a positive value is set on
-        /// <c>FilterDialogOpeningEventArgs.FilterChoiceCount</c>, it
-        /// overrides this value for the whole dialog session
-        /// (-AC16 / BLZ-FILT-012a).
+        /// This setting is used only when
+        /// <see cref="EnableInfiniteScrolling"/> is enabled.
+        /// A positive <c>FilterDialogOpeningEventArgs.FilterChoiceCount</c>
+        /// value overrides it for that dialog.
         /// </remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <SfGrid TValue="Order" DataSource="@Orders" AllowFiltering="true">
+        ///     <GridFilterSettings Type="FilterType.Excel"
+        ///                         EnableInfiniteScrolling="true"
+        ///                         ItemsCount="100" />
+        /// </SfGrid>
+        /// ]]></code>
+        /// </example>
         [Parameter]
-        public int FilterDialogItemsCount { get; set; } = 50;
+        public int ItemsCount { get; set; } = 50;
 
-        private int _filterDialogItemsCount { get; set; }
+        private int _itemsCount { get; set; }
         /// <summary>
         /// Gets or sets a value indicating whether invalid date values are prevented
         /// from being applied as filter criteria in date filter dialogs.
@@ -305,8 +319,8 @@ namespace Syncfusion.Blazor.Grids
             _type = Type;
             _allowTextWrap = AllowTextWrap;
             _showFilterBarOperator = ShowFilterBarOperator;
-            _enableFilterDialogInfiniteScrolling = EnableFilterDialogInfiniteScrolling;
-            _filterDialogItemsCount = FilterDialogItemsCount;
+            _enableInfiniteScrolling = EnableInfiniteScrolling;
+            _itemsCount = ItemsCount;
             _EnableTemporalValidation = EnableTemporalValidation;
             
             if (!isAutoInitialized && BaseParent != null)
@@ -332,8 +346,8 @@ namespace Syncfusion.Blazor.Grids
             Type = _type = await UpdateProperty(nameof(Type), Type, _type).ConfigureAwait(true);
             AllowTextWrap = _allowTextWrap = await UpdateProperty(nameof(AllowTextWrap), AllowTextWrap, _allowTextWrap).ConfigureAwait(true);
             ShowFilterBarOperator = _showFilterBarOperator = await UpdateProperty(nameof(ShowFilterBarOperator), ShowFilterBarOperator, _showFilterBarOperator).ConfigureAwait(true);
-            EnableFilterDialogInfiniteScrolling = _enableFilterDialogInfiniteScrolling = await UpdateProperty(nameof(EnableFilterDialogInfiniteScrolling), EnableFilterDialogInfiniteScrolling, _enableFilterDialogInfiniteScrolling).ConfigureAwait(true);
-            FilterDialogItemsCount = _filterDialogItemsCount = await UpdateProperty(nameof(FilterDialogItemsCount), FilterDialogItemsCount, _filterDialogItemsCount).ConfigureAwait(true);
+            EnableInfiniteScrolling = _enableInfiniteScrolling = await UpdateProperty(nameof(EnableInfiniteScrolling), EnableInfiniteScrolling, _enableInfiniteScrolling).ConfigureAwait(true);
+            ItemsCount = _itemsCount = await UpdateProperty(nameof(ItemsCount), ItemsCount, _itemsCount).ConfigureAwait(true);
             EnableTemporalValidation = _EnableTemporalValidation = await UpdateProperty(nameof(EnableTemporalValidation), EnableTemporalValidation, _EnableTemporalValidation).ConfigureAwait(true);
             if (ChildContent == null && BaseParent != null)
             {
@@ -346,14 +360,14 @@ namespace Syncfusion.Blazor.Grids
                     ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd("ShowFilterBarOperator", this.ShowFilterBarOperator);
                     ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd(nameof(IGrid.FilterSettings), this);
                 }
-                if (PropertyChanges.ContainsKey("EnableFilterDialogInfiniteScrolling"))
+                if (PropertyChanges.ContainsKey("EnableInfiniteScrolling"))
                 {
-                    ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd("EnableFilterDialogInfiniteScrolling", this.EnableFilterDialogInfiniteScrolling);
+                    ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd("EnableInfiniteScrolling", this.EnableInfiniteScrolling);
                     ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd(nameof(IGrid.FilterSettings), this);
                 }
-                if (PropertyChanges.ContainsKey("FilterDialogItemsCount"))
+                if (PropertyChanges.ContainsKey("ItemsCount"))
                 {
-                    ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd("FilterDialogItemsCount", this.FilterDialogItemsCount);
+                    ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd("ItemsCount", this.ItemsCount);
                     ((SfBaseComponent)BaseParent).PropertyChanges.TryAdd(nameof(IGrid.FilterSettings), this);
                 }
                 PropertyChanges.Clear();

@@ -65,6 +65,8 @@ namespace Syncfusion.Blazor.Grids.Internal
         {
             { GridKeyboardAction.NavigateLeft,          new[] { "ShiftTab" } },
             { GridKeyboardAction.NavigateRight,         new[] { "Tab" } },
+            { GridKeyboardAction.NavigateGridStart,     new[] { "CtrlHome" } },
+            { GridKeyboardAction.NavigateGridEnd,       new[] { "CtrlEnd" } },
             { GridKeyboardAction.SortColumn,            new[] { "Enter", "CtrlEnter", "ShiftEnter" } },
             { GridKeyboardAction.GroupColumn,           new[] { "CtrlSpace" } },
             { GridKeyboardAction.ReorderColumnLeft,     new[] { "CtrlLeft" } },
@@ -86,13 +88,15 @@ namespace Syncfusion.Blazor.Grids.Internal
         private static readonly Dictionary<GridKeyboardAction, string[]> _editCellDefaults = new()
         {
             { GridKeyboardAction.Escape, new[] { "Escape" } },
+            { GridKeyboardAction.Undo, new[] { "CtrlZ", "MetaZ" } },
+            { GridKeyboardAction.Redo, new[] { "CtrlY", "MetaShiftZ" } },
             // Phase 17 — edit-end tab transitions. The EditCell-zone match
             // wins over the DataCell NavigateLeft/NavigateRight bindings, so
             // Tab/ShiftTab inside a Cell-mode editor end the edit and move to
             // the next/previous editable cell rather than navigating out of
             // the grid (HandleTabNavigationInCellMode owns the default case).
-            { GridKeyboardAction.EditEndAndTabNext,      new[] { "Tab" } },
-            { GridKeyboardAction.EditEndAndShiftTabPrev, new[] { "ShiftTab" } }
+            { GridKeyboardAction.NavigateRight,      new[] { "Tab" } },
+            { GridKeyboardAction.NavigateLeft, new[] { "ShiftTab" } }
         };
 
         // ---- GroupRow ----

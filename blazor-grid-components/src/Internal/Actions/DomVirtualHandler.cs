@@ -21,15 +21,19 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         int WindowEndIndex { get; }
 
-        int RowHeight { get; }
+        double EstimatedRowHeight { get; }
 
         int ViewportHeight { get; }
 
-        long TotalDataHeight { get; }
+        double TotalDataHeight { get; }
 
         int BrowserMaxScrollHeight { get; }
 
         int CurrentScrollTop { get; set; }
+
+        long MeasurementGeneration { get; }
+
+        bool SetViewportSize(int height, int width);
 
         /// <summary>
         /// True while a scroll-triggered fetch owns the window or a refresh is queued behind it.
@@ -82,6 +86,240 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// Lets keyboard navigation reason about rows that are not rendered.
         /// </summary>
         internal int TotalRowCount { get; set; }
+
+        #endregion
+
+        #region Dynamic Row Geometry
+
+        private const int HeightBlockSize = 128;
+        internal const string ShowAddNewRowHeightUid = "__domvirtual-show-add-new-row";
+
+        private int _heightRowCount;
+        private double _estimatedRowHeight = 30;
+        private double[] _heightBlockSums = Array.Empty<double>();
+        private double[] _heightBlockTree = Array.Empty<double>();
+        private readonly Dictionary<int, double> _activeMeasuredRowHeights = new();
+        private readonly Dictionary<string, int> _renderedRowIndexes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, double> _addedRowHeights = new(StringComparer.Ordinal);
+        private double _showAddNewRowHeight;
+        private bool _hasMeasuredRows;
+
+        internal void ResetRowHeightGeometry(int rowCount, double estimatedRowHeight)
+        {
+            _heightRowCount = Math.Max(0, rowCount);
+            _estimatedRowHeight = estimatedRowHeight > 0 ? estimatedRowHeight : 30;
+            _activeMeasuredRowHeights.Clear();
+            _addedRowHeights.Clear();
+            _showAddNewRowHeight = 0;
+            _hasMeasuredRows = false;
+
+            ResetRowHeightBlocks(_heightRowCount, _estimatedRowHeight);
+        }
+
+        internal void BeginRowHeightWindow()
+        {
+            BeginRowHeightWindow(0, 0);
+        }
+
+        internal void BeginRowHeightWindow(int startIndex, int endIndex)
+        {
+            _renderedRowIndexes.Clear();
+            foreach (int rowIndex in _activeMeasuredRowHeights.Keys.ToArray())
+            {
+                if (rowIndex < startIndex || rowIndex >= endIndex)
+                {
+                    _activeMeasuredRowHeights.Remove(rowIndex);
+                }
+            }
+        }
+
+        internal void RegisterRenderedRowHeight(string? uid, int rowIndex)
+        {
+            if (!string.IsNullOrEmpty(uid) && rowIndex >= 0 && rowIndex < _heightRowCount)
+            {
+                _renderedRowIndexes[uid] = rowIndex;
+            }
+        }
+
+        internal double TotalDataHeight => PrefixRowHeights(_heightRowCount) + DetailTotalHeight + AddedTopHeight + AddedBottomHeight;
+
+        internal bool HasAddedTopRows => AddedTopHeight > 0;
+
+        private double AddedTopHeight
+        {
+            get
+            {
+                double height = HasShowAddNewRow ? (_showAddNewRowHeight > 0 ? _showAddNewRowHeight : _estimatedRowHeight) : 0;
+                for (int i = 0; i < AddedRows.Count; i++)
+                {
+                    Row<object> row = AddedRows[i];
+                    if (row.IsAddedTop)
+                    {
+                        height += GetAddedRowHeight(row);
+                    }
+                }
+                return height;
+            }
+        }
+
+        private double AddedBottomHeight
+        {
+            get
+            {
+                double height = 0;
+                for (int i = 0; i < AddedRows.Count; i++)
+                {
+                    Row<object> row = AddedRows[i];
+                    if (row.IsAddedBottom)
+                    {
+                        height += GetAddedRowHeight(row);
+                    }
+                }
+                return height;
+            }
+        }
+
+        private bool HasShowAddNewRow =>
+            _parent.EditSettings?.AllowAdding == true
+            && _parent.EditSettings.ShowAddNewRow
+            && _parent.EditSettings.NewRowPosition == NewRowPosition.Top
+            && _parent.FrozenRows == 0
+            && !_parent.EnableInfiniteScrolling;
+
+        private double GetAddedRowHeight(Row<object> row) =>
+            row.Uid != null && _addedRowHeights.TryGetValue(row.Uid, out double height) ? height : _estimatedRowHeight;
+
+        private double PrefixRowHeights(int rowCount)
+        {
+            int boundedCount = Math.Clamp(rowCount, 0, _heightRowCount);
+            int fullBlocks = boundedCount / HeightBlockSize;
+            int rowsInPartialBlock = boundedCount % HeightBlockSize;
+            double height = PrefixHeightBlocks(fullBlocks);
+            if (rowsInPartialBlock > 0 && fullBlocks < _heightBlockSums.Length)
+            {
+                int blockStart = fullBlocks * HeightBlockSize;
+                int partialEnd = blockStart + rowsInPartialBlock;
+                double measuredHeightSum = 0;
+                int measuredCount = 0;
+                for (int index = blockStart; index < partialEnd; index++)
+                {
+                    if (_activeMeasuredRowHeights.TryGetValue(index, out double rowHeight))
+                    {
+                        measuredHeightSum += rowHeight;
+                        measuredCount++;
+                    }
+                }
+                double unmeasuredAverage = GetUnmeasuredBlockAverage(fullBlocks);
+                height += measuredHeightSum + ((rowsInPartialBlock - measuredCount) * unmeasuredAverage);
+            }
+            return height;
+        }
+
+        private double PrefixHeightBlocks(int blockCount)
+        {
+            double height = 0;
+            for (int index = blockCount; index > 0; index -= index & -index)
+            {
+                height += _heightBlockTree[index];
+            }
+            return height;
+        }
+
+        private double RowHeightAt(int rowIndex)
+        {
+            int block = rowIndex / HeightBlockSize;
+            return _activeMeasuredRowHeights.TryGetValue(rowIndex, out double measuredHeight)
+                ? measuredHeight
+                : GetUnmeasuredBlockAverage(block);
+        }
+
+        private double GetUnmeasuredBlockAverage(int block)
+        {
+            int blockStart = block * HeightBlockSize;
+            int blockEnd = Math.Min(_heightRowCount, blockStart + HeightBlockSize);
+            double measuredHeight = 0;
+            int measuredCount = 0;
+            for (int index = blockStart; index < blockEnd; index++)
+            {
+                if (_activeMeasuredRowHeights.TryGetValue(index, out double height))
+                {
+                    measuredHeight += height;
+                    measuredCount++;
+                }
+            }
+
+            int unmeasuredCount = blockEnd - blockStart - measuredCount;
+            return unmeasuredCount == 0 ? 0 : (_heightBlockSums[block] - measuredHeight) / unmeasuredCount;
+        }
+
+        private void SetMeasuredRowHeight(int rowIndex, double height)
+        {
+            if (_activeMeasuredRowHeights.TryGetValue(rowIndex, out double activeHeight))
+            {
+                double activeChange = height - activeHeight;
+                if (Math.Abs(activeChange) >= 0.01)
+                {
+                    UpdateHeightBlock(rowIndex, activeChange);
+                }
+                _activeMeasuredRowHeights[rowIndex] = height;
+                return;
+            }
+
+            UpdateHeightBlock(rowIndex, height - RowHeightAt(rowIndex));
+            _activeMeasuredRowHeights[rowIndex] = height;
+        }
+
+        private void UpdateHeightBlock(int rowIndex, double change)
+        {
+            int block = rowIndex / HeightBlockSize;
+            _heightBlockSums[block] += change;
+            for (int index = block + 1; index < _heightBlockTree.Length; index += index & -index)
+            {
+                _heightBlockTree[index] += change;
+            }
+        }
+
+        /// <summary>
+        /// Returns the measured-or-estimated offset of a virtual entry, including details and rows added above it.
+        /// </summary>
+        internal double TopOf(int rowIndex)
+        {
+            int boundedIndex = Math.Clamp(rowIndex, 0, _heightRowCount);
+            int detailsBefore = ExpandedCountBefore(boundedIndex);
+            double detailHeight = detailsBefore == 0 ? 0 : _detailCumulative[detailsBefore - 1];
+            return AddedTopHeight + PrefixRowHeights(boundedIndex) + detailHeight;
+        }
+
+        /// <summary>
+        /// Finds the virtual entry at a measured-or-estimated offset. An offset inside a detail row maps to its parent entry.
+        /// </summary>
+        internal int IndexAt(double offset)
+        {
+            if (_heightRowCount == 0)
+            {
+                return 0;
+            }
+            double boundedOffset = Math.Max(0, offset);
+            if (boundedOffset < AddedTopHeight)
+            {
+                return 0;
+            }
+            int low = 0;
+            int high = _heightRowCount;
+            while (low < high)
+            {
+                int mid = (low + high) >> 1;
+                if (TopOf(mid + 1) <= boundedOffset)
+                {
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid;
+                }
+            }
+            return Math.Min(low, _heightRowCount - 1);
+        }
 
         #endregion
 
@@ -173,8 +411,8 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// Checks whether the specified cell is retained as selected.
         /// </summary>
         internal bool IsCellSelected(int rowIndex, int? cellIndex) =>
-            cellIndex.HasValue && _selectedCellIndexes.TryGetValue(rowIndex, out HashSet<int> selectedCells)
-            && selectedCells.Contains(cellIndex.Value);
+            cellIndex.HasValue && _selectedCellIndexes.TryGetValue(rowIndex, out HashSet<int>? selectedCells)
+            && selectedCells?.Contains(cellIndex.Value) == true;
 
         /// <summary>
         /// Gets retained selected rows and their data.
@@ -324,6 +562,11 @@ namespace Syncfusion.Blazor.Grids.Internal
             RetainedRows.Clear();
             AddedRows.Clear();
             PendingInputValues = null;
+            if (Content != null)
+            {
+                ResetRowHeightGeometry(Content.ScrollRowCount, Content.EstimatedRowHeight);
+                BeginRowHeightWindow();
+            }
         }
 
         /// <summary>
@@ -396,25 +639,6 @@ namespace Syncfusion.Blazor.Grids.Internal
         }
 
         /// <summary>
-        /// Number of unsaved rows added at the bottom. The scroll track is one row taller for each of them.
-        /// </summary>
-        internal int AddedBottomCount
-        {
-            get
-            {
-                int count = 0;
-                for (int i = 0; i < AddedRows.Count; i++)
-                {
-                    if (AddedRows[i].IsAddedBottom)
-                    {
-                        count++;
-                    }
-                }
-                return count;
-            }
-        }
-
-        /// <summary>
         /// Registers the added row, brings it into the window (top or bottom of the data) and renders it. The window is only rebuilt by
         /// scrolling, so an add needs this explicit refresh. A bottom add also grows the scroll track by one row first, so scrolling to the
         /// end reaches the add form.
@@ -476,14 +700,14 @@ namespace Syncfusion.Blazor.Grids.Internal
         {
             internal Row<object> Row { get; set; } = null!;
 
-            internal int Height { get; set; }
+            internal double Height { get; set; }
         }
 
         private readonly Dictionary<int, DetailEntry> _details = new();
         private readonly Dictionary<string, int> _detailUids = new();
         private int[] _detailIndexes = Array.Empty<int>();
-        private long[] _detailCumulative = Array.Empty<long>();
-        private int _lastMeasuredDetailHeight;
+        private double[] _detailCumulative = Array.Empty<double>();
+        private double _lastMeasuredDetailHeight;
 
         /// <summary>
         /// True while the renderer has expanded detail rows. The renderer uses it to take the cheap uniform-height path otherwise.
@@ -493,7 +717,7 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// <summary>
         /// Sum of the heights of all expanded detail rows. Added to the scroll height of the uniform rows.
         /// </summary>
-        internal long DetailTotalHeight => _detailCumulative.Length == 0 ? 0 : _detailCumulative[_detailCumulative.Length - 1];
+        internal double DetailTotalHeight => _detailCumulative.Length == 0 ? 0 : _detailCumulative[_detailCumulative.Length - 1];
 
         /// <summary>
         /// Registers an expanded row. The detail row model is kept here (not in the window) so the expansion survives the row leaving the window.
@@ -501,7 +725,7 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// </summary>
         internal void ExpandDetail(int rowIndex, Row<object> detailRow)
         {
-            int height = _lastMeasuredDetailHeight > 0 ? _lastMeasuredDetailHeight : (Content?.RowHeight ?? 30);
+            double height = _lastMeasuredDetailHeight > 0 ? _lastMeasuredDetailHeight : (Content?.EstimatedRowHeight ?? 30);
             CollapseDetail(rowIndex, false);
             _details[rowIndex] = new DetailEntry { Row = detailRow, Height = height };
             if (detailRow.Uid != null)
@@ -552,26 +776,191 @@ namespace Syncfusion.Blazor.Grids.Internal
         }
 
         /// <summary>
-        /// Applies heights measured by the client (keyed by the detail row uid) and re-renders the window when one changed.
+        /// Applies current-window row and viewport measurements, retaining only exact row heights for active rows while
+        /// keeping per-block totals for rows outside the active window.
         /// </summary>
-        internal async Task SetDetailHeightsAsync(string[] uids, int[] heights)
+        internal async Task SetRowHeightsAsync(string[] uids, double[] heights, int viewportHeight, int viewportWidth, long generation)
         {
-            bool changed = false;
+            IDomVirtualContent? content = Content;
+            if (content == null || generation != content.MeasurementGeneration)
+            {
+                return;
+            }
+
+            double previousEffectiveTop = GetEffectiveScrollPosition(content);
+            int anchorIndex = content.ScrollRowCount == 0 ? 0 : Math.Min(content.ScrollRowCount - 1, IndexAt(previousEffectiveTop));
+            double anchorOffset = content.ScrollRowCount == 0 ? 0 : previousEffectiveTop - TopOf(anchorIndex);
+            bool changed = content.SetViewportSize(viewportHeight, viewportWidth);
+
+            List<(int RowIndex, double Height)> rowMeasurements = new();
+            List<(string Uid, double Height)> detailMeasurements = new();
             int count = Math.Min(uids.Length, heights.Length);
             for (int i = 0; i < count; i++)
             {
-                if (heights[i] > 0 && _detailUids.TryGetValue(uids[i], out int rowIndex) && _details[rowIndex].Height != heights[i])
+                if (heights[i] <= 0 || double.IsNaN(heights[i]) || double.IsInfinity(heights[i]))
                 {
-                    _details[rowIndex].Height = heights[i];
-                    _lastMeasuredDetailHeight = heights[i];
-                    changed = true;
+                    continue;
+                }
+                if (string.Equals(uids[i], ShowAddNewRowHeightUid, StringComparison.Ordinal))
+                {
+                    if (Math.Abs(_showAddNewRowHeight - heights[i]) >= 0.01)
+                    {
+                        _showAddNewRowHeight = heights[i];
+                        changed = true;
+                    }
+                }
+                else if (_detailUids.ContainsKey(uids[i]))
+                {
+                    detailMeasurements.Add((uids[i], heights[i]));
+                }
+                else if (_renderedRowIndexes.TryGetValue(uids[i], out int rowIndex))
+                {
+                    rowMeasurements.Add((rowIndex, heights[i]));
+                }
+                else if (AddedRows.Any(row => string.Equals(row.Uid, uids[i], StringComparison.Ordinal)))
+                {
+                    if (!_addedRowHeights.TryGetValue(uids[i], out double oldHeight) || Math.Abs(oldHeight - heights[i]) >= 0.01)
+                    {
+                        _addedRowHeights[uids[i]] = heights[i];
+                        changed = true;
+                    }
                 }
             }
-            if (changed)
+
+            if (!_hasMeasuredRows && rowMeasurements.Count > 0)
+            {
+                _estimatedRowHeight = rowMeasurements.Average(measurement => measurement.Height);
+                ResetRowHeightBlocks(_heightRowCount, _estimatedRowHeight);
+                _hasMeasuredRows = true;
+            }
+
+            foreach ((int rowIndex, double height) in rowMeasurements)
+            {
+                double previousHeight = RowHeightAt(rowIndex);
+                SetMeasuredRowHeight(rowIndex, height);
+                changed |= Math.Abs(previousHeight - height) >= 0.01;
+            }
+
+            bool detailChanged = false;
+            foreach ((string uid, double height) in detailMeasurements)
+            {
+                if (_detailUids.TryGetValue(uid, out int rowIndex) && _details.TryGetValue(rowIndex, out DetailEntry? entry)
+                    && Math.Abs(entry.Height - height) >= 0.01)
+                {
+                    entry.Height = height;
+                    _lastMeasuredDetailHeight = height;
+                    detailChanged = true;
+                }
+            }
+
+            if (detailChanged)
             {
                 RebuildDetailHeights();
-                await RefreshWindowAsync().ConfigureAwait(true);
+                changed = true;
             }
+
+            if (changed)
+            {
+                int previousScrollTop = content.CurrentScrollTop;
+                double effectiveTop = content.ScrollRowCount == 0 ? 0 : TopOf(anchorIndex) + anchorOffset;
+                int scrollTop = ScrollTopForEffectivePosition(content, effectiveTop);
+                content.CurrentScrollTop = scrollTop;
+                await content.UpdateRenderedRowsAsync(true).ConfigureAwait(true);
+                if (_parent.IsRendered && scrollTop != previousScrollTop)
+                {
+                    await _parent.InvokeMethod("sfBlazor.Grid.setDomVirtualScrollTop", new object[] { _parent.DataId, scrollTop }).ConfigureAwait(true);
+                }
+            }
+        }
+
+        private void ResetRowHeightBlocks(int rowCount, double estimatedRowHeight)
+        {
+            _heightRowCount = Math.Max(0, rowCount);
+            _estimatedRowHeight = estimatedRowHeight > 0 ? estimatedRowHeight : 30;
+            _activeMeasuredRowHeights.Clear();
+            int blockCount = (_heightRowCount + HeightBlockSize - 1) / HeightBlockSize;
+            _heightBlockSums = new double[blockCount];
+            _heightBlockTree = new double[blockCount + 1];
+            for (int block = 0; block < blockCount; block++)
+            {
+                int rowsInBlock = Math.Min(HeightBlockSize, _heightRowCount - (block * HeightBlockSize));
+                _heightBlockSums[block] = rowsInBlock * _estimatedRowHeight;
+                int treeIndex = block + 1;
+                _heightBlockTree[treeIndex] += _heightBlockSums[block];
+                int parentIndex = treeIndex + (treeIndex & -treeIndex);
+                if (parentIndex < _heightBlockTree.Length)
+                {
+                    _heightBlockTree[parentIndex] += _heightBlockTree[treeIndex];
+                }
+            }
+        }
+
+        private int _dropAnchorIndex = -1;
+        private double _dropAnchorOffset;
+        private bool _dropAnchorPending;
+
+        /// <summary>
+        /// Remembers the first visible row and the offset inside it before a row drop, so the viewport can be put back
+        /// after the refresh rebuilt the row geometry from estimates.
+        /// </summary>
+        internal void CaptureScrollAnchor()
+        {
+            IDomVirtualContent? content = Content;
+            if (content == null || content.ScrollRowCount == 0)
+            {
+                _dropAnchorPending = false;
+                return;
+            }
+            double effectiveTop = GetEffectiveScrollPosition(content);
+            _dropAnchorIndex = Math.Min(content.ScrollRowCount - 1, IndexAt(effectiveTop));
+            _dropAnchorOffset = effectiveTop - TopOf(_dropAnchorIndex);
+            _dropAnchorPending = true;
+        }
+
+        /// <summary>
+        /// A drop that changed no data leaves the viewport as it is; after a changed drop the anchor is applied by the next window rebuild.
+        /// </summary>
+        internal void FinishDropAnchor(bool dataChanged)
+        {
+            if (!dataChanged)
+            {
+                _dropAnchorPending = false;
+            }
+        }
+
+        internal void ClearScrollAnchor() => _dropAnchorPending = false;
+
+        /// <summary>
+        /// Called after the window was rebuilt (geometry reset to estimates): scrolls back to the anchor row and the offset inside it.
+        /// </summary>
+        internal async Task ApplyScrollAnchorAsync()
+        {
+            IDomVirtualContent? content = Content;
+            if (!_dropAnchorPending || content == null)
+            {
+                return;
+            }
+            _dropAnchorPending = false;
+            if (content.ScrollRowCount == 0)
+            {
+                return;
+            }
+            int anchorIndex = Math.Min(content.ScrollRowCount - 1, _dropAnchorIndex);
+            int scrollTop = ScrollTopForEffectivePosition(content, TopOf(anchorIndex) + _dropAnchorOffset);
+            content.CurrentScrollTop = scrollTop;
+            await content.UpdateRenderedRowsAsync(true).ConfigureAwait(true);
+            if (_parent.IsRendered)
+            {
+                await _parent.InvokeMethod("sfBlazor.Grid.setDomVirtualScrollTop", new object[] { _parent.DataId, scrollTop }).ConfigureAwait(true);
+            }
+        }
+
+        private static double GetEffectiveScrollPosition(IDomVirtualContent content)
+        {
+            double additionalPixels = Math.Max(0, content.TotalDataHeight - content.BrowserMaxScrollHeight);
+            double maxScrollable = Math.Max(1, Math.Min(content.TotalDataHeight, content.BrowserMaxScrollHeight) - content.ViewportHeight);
+            double scrollPercent = Math.Min(1d, Math.Max(0d, content.CurrentScrollTop / maxScrollable));
+            return content.CurrentScrollTop + (scrollPercent * additionalPixels);
         }
 
         /// <summary>
@@ -582,7 +971,7 @@ namespace Syncfusion.Blazor.Grids.Internal
         {
             // Details are keyed by the data row index; the height math works on scroll positions. They are the same for flat data;
             // with grouping the position is the row's visible entry and details of collapsed groups take no space.
-            List<(int Position, int Height)> positions = new(_details.Count);
+            List<(int Position, double Height)> positions = new(_details.Count);
             foreach (KeyValuePair<int, DetailEntry> detail in _details)
             {
                 int position = IsGroupMode ? DataEntryIndex(detail.Key) : detail.Key;
@@ -593,8 +982,8 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
             positions.Sort((x, y) => x.Position.CompareTo(y.Position));
             int[] indexes = new int[positions.Count];
-            long[] cumulative = new long[positions.Count];
-            long sum = 0;
+            double[] cumulative = new double[positions.Count];
+            double sum = 0;
             for (int i = 0; i < positions.Count; i++)
             {
                 indexes[i] = positions[i].Position;
@@ -638,11 +1027,11 @@ namespace Syncfusion.Blazor.Grids.Internal
                 return top;
             }
             int before = ExpandedCountBefore(rowIndex);
-            return before == 0 ? top : top + _detailCumulative[before - 1];
+            return before == 0 ? top : top + (long)_detailCumulative[before - 1];
         }
 
         /// <summary>
-        /// Inverse of <see cref="TopOf"/>: the row at the effective offset. An offset inside an expanded detail maps to its parent row,
+        /// Legacy inverse of <see cref="TopOf(int, int)"/>: the row at the effective offset. An offset inside an expanded detail maps to its parent row,
         /// so a tall detail that starts above the viewport still renders the parent.
         /// </summary>
         internal int IndexAt(long offset, int rowHeight)
@@ -666,7 +1055,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                     high = mid;
                 }
             }
-            long adjusted = offset - (low > 0 ? _detailCumulative[low - 1] : 0);
+            long adjusted = offset - (long)(low > 0 ? _detailCumulative[low - 1] : 0);
             long index = Math.Max(0, adjusted / rowHeight);
             if (low < _detailIndexes.Length && index > _detailIndexes[low])
             {
@@ -682,11 +1071,11 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// <summary>
         /// Inverse of the renderer's effective scroll state: the scrollTop whose effective (un-amplified) position is given.
         /// </summary>
-        private int ScrollTopForEffectivePosition(IDomVirtualContent content, long effectivePosition)
+        private static int ScrollTopForEffectivePosition(IDomVirtualContent content, double effectivePosition)
         {
-            long additionalPixels = Math.Max(0, content.TotalDataHeight - content.BrowserMaxScrollHeight);
-            long maxScrollable = Math.Max(1, Math.Min(content.TotalDataHeight, content.BrowserMaxScrollHeight) - content.ViewportHeight);
-            double factor = 1d + (additionalPixels / (double)maxScrollable);
+            double additionalPixels = Math.Max(0, content.TotalDataHeight - content.BrowserMaxScrollHeight);
+            double maxScrollable = Math.Max(1, Math.Min(content.TotalDataHeight, content.BrowserMaxScrollHeight) - content.ViewportHeight);
+            double factor = 1d + (additionalPixels / maxScrollable);
             double scrollTop = Math.Max(0d, effectivePosition) / factor;
             return (int)Math.Min(maxScrollable, Math.Round(scrollTop));
         }
@@ -716,8 +1105,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
 
                 long effectiveTop = targetIndex > fromIndex
-                    ? TopOf(targetIndex + 1, content.RowHeight) - content.ViewportHeight
-                    : TopOf(targetIndex, content.RowHeight);
+                    ? (long)Math.Ceiling(TopOf(targetIndex + 1) - content.ViewportHeight)
+                    : (long)Math.Floor(TopOf(targetIndex));
                 int scrollTop = ScrollTopForEffectivePosition(content, effectiveTop);
                 content.CurrentScrollTop = scrollTop;
                 await content.UpdateRenderedRowsAsync(true).ConfigureAwait(true);

@@ -2,60 +2,8 @@
 
 @typeparam TValue
 
-<!-- 
-    GridDomVirtualizationSettings Component
-    Part of DOM Virtualization feature (OPSX-20261026-introduce-dom-virtualization-feature)
-    
-    Configures DOM virtualization parameters:
-    - RowBuffer: Render-side overscan rows (distinct from OverscanCount)
-    - ColumnBuffer: Render-side overscan columns
-    - MaxPoolSize: Maximum row elements in DOM (default 500)
-    - ScrollThrottle: Rate-limit scroll events (ms) - ONLY rate-limiting mechanism
-    - AutoRowHeight: Measure rows with templates/wrapped text
--->
+@inherits SfDataBoundComponent;
 
-@if (ParentGrid != null)
-{
-    <!-- Settings applied to parent SfGrid -->
-}
-
-@code {
-    /// <summary>
-    /// Gets or sets the parent SfGrid component.
-    /// </summary>
-    [CascadingParameter]
-    public SfGrid<TValue> ParentGrid { get; set; }
-
-    /// <summary>
-    /// Gets or sets the number of additional rows rendered before the first visible row 
-    /// and after the last visible row (render-side buffer). Distinct from OverscanCount.
-    /// </summary>
-    /// <remarks>
-    /// Belongs to DOM virtualization layer (render buffer).
-    /// Widens the rendered row list to prevent blank areas during fast scrolling.
-    /// Must NOT influence the query window or data fetching (OverscanCount's responsibility).
-    /// </remarks>
-    [Parameter]
-    public int? RowBuffer { get; set; }
-
-    /// <summary>
-    /// Gets or sets the maximum number of row elements maintained in the DOM.
-    /// Default: 500 rows.
-    /// </summary>
-    /// <remarks>
-    /// Enforces a ceiling on how many row elements exist in the DOM.
-    /// Must never be smaller than visible window + RowBuffer (enforced with dev warning).
-    /// Keeps DOM footprint constant regardless of dataset size.
-    /// </remarks>
-    [Parameter]
-    public int? MaxPoolSize { get; set; } = 500;
-
-    protected override void OnParametersSet()
-    {
-        // Pass settings to parent SfGrid
-        if (ParentGrid != null)
-        {
-            ParentGrid.DomVirtualizationSettings = this;
-        }
-    }
-}
+<CascadingValue Value="@this" IsFixed="true">
+    @ChildContent
+</CascadingValue>

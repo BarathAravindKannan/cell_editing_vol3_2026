@@ -4,8 +4,31 @@
 
 @using Syncfusion.Blazor.DropDowns
 @using Syncfusion.Blazor.Data
+@using System.Linq
 
-@if (Column != null && Column.IsForeignColumn())
+@if (IsMixedValue)
+{
+    <SfDropDownList ID="@FieldName" TValue="object" TItem="object" Value="@((object?)null)" ValueChanged="@MixedValueChanged"
+                    Enabled="@(PreventAddForm ? false : Enabled)" EnableRtl="@Parent!.EnableRtl"
+                    Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" DataSource="@MixedDropDataSource" @attributes="attributes">
+        <DropDownListFieldSettings Value="@MixedValueField" Text="@MixedTextField"></DropDownListFieldSettings>
+        <DropDownListEvents TItem="object" TValue="object" ValueChange="MixedValueChange"></DropDownListEvents>
+        @if (isDataManager)
+        {
+            <SfDataManager @attributes="DataManagerAttributes">
+                @if (Column!.IsForeignColumn())
+                {
+                    @Column.DataManager?.ChildContent
+                }
+                else
+                {
+                    @Parent?.DataManager?.ChildContent
+                }
+            </SfDataManager>
+        }
+    </SfDropDownList>
+}
+else if (Column != null && Column.IsForeignColumn())
 {
     if (Column.IsGridForeignColumn) // Only for GridForeignColumn Component
     {
@@ -485,6 +508,15 @@ else if (Column != null && !Column.IsForeignColumn() && (Column.ValueType == typ
     IDictionary<string, object> DataManagerAttributes = new Dictionary<string, object>();
     IEnumerable<object>? DropData = null;
     IEnumerable<TCell>? ParentDropData = null;
+    private IEnumerable<object>? MixedDropDataSource => Column?.IsForeignColumn() == true
+        ? DropData
+        : ParentDropData?.Cast<object>();
+    private string? MixedValueField => Column?.IsForeignColumn() == true
+        ? Column.ForeignKeyField ?? Column.Field
+        : Column?.Field;
+    private string? MixedTextField => Column?.IsForeignColumn() == true
+        ? Column.ForeignKeyValue
+        : Column?.Field;
     public List<GridColumn> GridColumns => GridUtils.GetColumns(Parent!);
     private bool IsColumnUidRequired { get; set; }
     private string? DuplicateForeignkeyField { get; set; }
@@ -558,7 +590,7 @@ else if (Column != null && !Column.IsForeignColumn() && (Column.ValueType == typ
             isDataManager = IsCustomDataSource ? false : true;
         }
 
-        Value = Parent?.PropHelper!.GetObject(Column?.Field!, RowData!);
+        Value = IsMixedValue ? null : Parent?.PropHelper!.GetObject(Column?.Field!, RowData!);
         object valueExp = GetValueExpression(Column!)!;
         Model = new EditorDropDownModel(){
             PlaceHolder = PlaceHolder,
@@ -743,11 +775,19 @@ else if (Column != null && !Column.IsForeignColumn() && (Column.ValueType == typ
         return valueExp;
     }
 
-    internal void ValueChange<T, TData>(ChangeEventArgs<T, TData> args)
+    internal Task ValueChange<T, TData>(ChangeEventArgs<T, TData> args)
     {
-        Value = args.Value;
-        if (Parent != null && Parent.EditModule != null)
-        Parent.EditModule.SetValue<T>(args.Value, Column?.Field!);
+        return SetEditorValue(args.Value);
+    }
+
+    internal Task MixedValueChange(ChangeEventArgs<object, object> args)
+    {
+        return SetEditorValue(args.Value);
+    }
+
+    internal Task MixedValueChanged(object? value)
+    {
+        return SetEditorValue(value);
     }
 }
 

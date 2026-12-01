@@ -402,6 +402,34 @@ namespace Syncfusion.Blazor.Grids
         private GridColumnChooserSettings? _columnChooserSettings { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether the sidebar tool panel is displayed beside the Grid.
+        /// </summary>
+        /// <value>
+        /// <c>true</c> to enable the sidebar configured by <see cref="GridToolPanelSettings"/>; otherwise, <c>false</c>.
+        /// The default value is <c>false</c>.
+        /// </value>
+        /// <remarks>
+        /// Configure panels as nested <see cref="GridToolPanelSettings"/> content. The sidebar is separate from the horizontal <see cref="Toolbar"/>.
+        /// </remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <SfGrid DataSource="@Orders" EnableToolPanel="true">
+        ///     <GridToolPanelSettings DefaultToolPanel="columns" />
+        /// </SfGrid>
+        /// ]]></code>
+        /// </example>
+        [Parameter]
+        [DefaultValue(false)]
+        [JsonPropertyName("enableToolPanel")]
+        public bool EnableToolPanel { get; set; }
+
+        private bool _enableToolPanel { get; set; }
+
+        private GridToolPanelSettings? _toolPanelSettings { get; set; }
+
+        internal GridToolPanelSettings? ToolPanelConfiguration => _toolPanelSettings;
+
+        /// <summary>
         /// Gets or sets instance of <see cref="Syncfusion.Blazor.Grids.GridKeySettings"/> which configures the cell movement keys in the grid.
         /// </summary>
         /// <value>
@@ -900,34 +928,36 @@ namespace Syncfusion.Blazor.Grids
 
         /// <summary>
         /// Gets or sets a value indicating whether DOM virtualization is enabled.
-        /// DOM virtualization maintains a fixed pool of row elements and reuses them during scrolling,
-        /// reducing DOM size and improving scrolling performance for large datasets.
         /// </summary>
         /// <value>
-        /// <c>true</c> to enable DOM virtualization; <c>false</c> to disable. The default value is <c>false</c>.
+        /// <see langword="true"/> to enable DOM virtualization; otherwise, <see langword="false"/>.
+        /// The default value is <see langword="false"/>.
         /// </value>
         /// <remarks>
         /// <para>
-        /// DOM virtualization is DISTINCT from row/column virtual scrolling (<see cref="EnableVirtualization"/>).
-        /// Virtual scrolling governs which records are fetched from the data source (fetch window).
-        /// DOM virtualization governs how many row elements are rendered in the DOM (element ceiling).
+        /// DOM virtualization reduces the number of row elements rendered in the Document Object Model (DOM)
+        /// and reuses those elements while scrolling to improve rendering performance.
         /// </para>
         /// <para>
-        /// The two can be toggled independently and composed together:
-        /// <list type="bullet">
-        /// <item><description>DOM virt ON, virtual scroll OFF: All records available locally; element ceiling bounds DOM size.</description></item>
-        /// <item><description>DOM virt OFF, virtual scroll ON: Standard virtual scrolling behavior; no DOM pooling.</description></item>
-        /// <item><description>Both ON: Fetch window (OverscanCount) + element ceiling (MaxPoolSize) work independently.</description></item>
-        /// </list>
+        /// DOM virtualization works with paging and row virtualization to improve rendering performance.
+        /// While paging and row virtualization control the records displayed in the viewport,
+        /// DOM virtualization optimizes how those records are rendered in the DOM.
         /// </para>
         /// <para>
-        /// When <c>true</c>, you can configure DOM virtualization behavior via <see cref="DomVirtualizationSettings"/>.
-        /// When <c>false</c>, <see cref="DomVirtualizationSettings"/> is ignored and baseline defaults apply.
-        /// </para>
-        /// <para>
-        /// Specification: GRID-VIRT-024, BLZ-VIRT-007
+        /// Configure DOM virtualization behavior using
+        /// <see cref="GridDomVirtualizationSettings{TValue}"/>.
         /// </para>
         /// </remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <SfGrid DataSource="@Orders"
+        ///         EnableDomVirtualization="true">
+        ///     <GridDomVirtualizationSettings TValue="Order"
+        ///                                    RowBuffer="5"
+        ///                                    MaxPoolSize="500" />
+        /// </SfGrid>
+        /// ]]></code>
+        /// </example>
         [Parameter]
         [DefaultValue(false)]
         [JsonPropertyName("enableDomVirtualization")]
@@ -936,29 +966,42 @@ namespace Syncfusion.Blazor.Grids
         private bool _enableDomVirtualization { get; set; }
 
         /// <summary>
-        /// Gets or sets the DOM virtualization settings component.
+        /// Gets or sets the DOM virtualization settings for the Blazor DataGrid.
         /// </summary>
         /// <value>
-        /// An instance of <see cref="GridDomVirtualizationSettings{TValue}"/>.
+        /// A <see cref="GridDomVirtualizationSettings{TValue}"/> that configures DOM virtualization behavior.
+        /// The default value is <see langword="null"/>.
         /// </value>
         /// <remarks>
         /// <para>
-        /// This component configures DOM virtualization parameters:
-        /// <list type="bullet">
-        /// <item><description><see cref="GridDomVirtualizationSettings{TValue}.RowBuffer"/>: Render-side overscan rows.</description></item>
-        /// <item><description><see cref="GridDomVirtualizationSettings{TValue}.MaxPoolSize"/>: Maximum row elements in DOM (default 500).</description></item>
-        /// </list>
+        /// Use <see cref="GridDomVirtualizationSettings{TValue}.RowBuffer"/> to specify the
+        /// number of additional rows rendered before and after the visible viewport.
         /// </para>
         /// <para>
-        /// This setting has effect only when <see cref="EnableDomVirtualization"/> is <c>true</c>.
-        /// When <c>false</c> or null, baseline defaults apply.
+        /// Use <see cref="GridDomVirtualizationSettings{TValue}.MaxPoolSize"/> to specify the
+        /// maximum number of row elements maintained in the Document Object Model (DOM).
         /// </para>
         /// <para>
-        /// Specification: BLZ-VIRT-007a
+        /// These settings are applied only when
+        /// <see cref="EnableDomVirtualization"/> is <see langword="true"/>.
+        /// When no settings component is provided, the grid uses the default DOM
+        /// virtualization settings.
         /// </para>
         /// </remarks>
-        [CascadingParameter]
+        /// <example>
+        /// <code><![CDATA[
+        /// <SfGrid DataSource="@Orders" EnableDomVirtualization="true">
+        ///     <GridDomVirtualizationSettings TValue="Order"
+        ///                                    RowBuffer="5"
+        ///                                    MaxPoolSize="500" />
+        /// </SfGrid>
+        /// ]]></code>
+        /// </example>
+        [Parameter]
+        [DefaultValue(null)]
         public GridDomVirtualizationSettings<TValue>? DomVirtualizationSettings { get; set; }
+
+        private GridDomVirtualizationSettings<TValue>? _domVirtualizationSettings { get; set; }
 
         /// <summary>
         /// Gets or sets instance of <see cref="Syncfusion.Blazor.Grids.GridFilterSettings"/> which configures the filtering behavior of grid.

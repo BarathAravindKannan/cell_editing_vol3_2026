@@ -73,9 +73,16 @@
 }
 @if (!isDialogClosed)
 {
+    @if (ToolPanelMode)
+    {
+        <button type="button" class="e-toolpanel-excel-filter-trigger" aria-haspopup="menu" @onclick="OpenToolPanelMenuAsync">
+            @GetToolPanelFilterLabel()
+            <span class="e-icons e-chevron-right" aria-hidden="true"></span>
+        </button>
+    }
     @if (Parent.EnableAdaptiveUI)
     {
-        <SfContextMenu @ref="contextMenu" TValue="MenuItem" CssClass="e-contextmenu-wrapper e-grid-filter-menu" ShowItemOnClick="true" EnableRtl="@Parent.EnableRtl">
+        <SfContextMenu @ref="contextMenu" TValue="MenuItem" CssClass="e-contextmenu-wrapper e-grid-filter-menu" ShowItemOnClick="true" EnableRtl="@Parent.EnableRtl" AppendTo="@(ToolPanelMode ? $"body" : null)">
             <MenuItems>
                 @foreach (MenuItem item in BuildDefaultItems())
                 {
@@ -87,7 +94,7 @@
     }
     else
     {
-        <SfContextMenu @ref="contextMenu" CssClass="e-grid-filter-menu" EnableRtl="@Parent.EnableRtl" Items="BuildDefaultItems()">
+        <SfContextMenu @ref="contextMenu" CssClass="e-grid-filter-menu" EnableRtl="@Parent.EnableRtl" Items="BuildDefaultItems()" AppendTo="@(ToolPanelMode ? $"body" : null)">
             <MenuEvents TValue="MenuItem" Opened="OnSubMenuOpened" Created="OnMenuCreated" ItemSelected="ItemSelected" OnClose="OnCloseMenu"></MenuEvents>
         </SfContextMenu>
     }
@@ -782,6 +789,9 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
 
     [Parameter]
     public bool isFiltered { get; set; }
+
+    [Parameter]
+    public bool ToolPanelMode { get; set; }
     #endregion
 
     #region Component References
@@ -1203,9 +1213,9 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
             var splits = this.Column?.Field.Split(".");
             var item = (TContent)Activator.CreateInstance(typeof(TContent))!;
             bool treegridInstance = splits!.Contains("DataItem");
-            dynamic data = (TContent)Activator.CreateInstance(typeof(TContent))!; string column = splits!.Length > 1 ? splits[splits.Length - 1] : this.Column!.Field;
-            dynamic treeComplexData = (TContent)Activator.CreateInstance(typeof(TContent))!;
-            dynamic complexData = (TContent)Activator.CreateInstance(typeof(TContent))!;
+            object data = (TContent)Activator.CreateInstance(typeof(TContent))!; string column = splits!.Length > 1 ? splits[splits.Length - 1] : this.Column!.Field;
+            object treeComplexData = (TContent)Activator.CreateInstance(typeof(TContent))!;
+            object complexData = (TContent)Activator.CreateInstance(typeof(TContent))!;
             if (splits.Length > 1)
             {
                 string complexColumn = splits[splits.Length - 2];
@@ -1224,20 +1234,20 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
                 {
                     if (!treegridInstance)
                     {
-                        ReflectionExtension.SetValueToDynamicObject(data, column, filterValue);
-                        ReflectionExtension.SetValueToDynamicObject(complexData, complexColumn, data);
+                        ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, column, filterValue);
+                        ReflectionExtension.SetValueToDynamicObject((DynamicObject)complexData, complexColumn, data);
                     }
                     else
                     {
                         if (treeComplexColumn != "")
                         {
-                            ReflectionExtension.SetValueToDynamicObject(treeComplexData, column, filterValue);
-                            ReflectionExtension.SetValueToDynamicObject(data, complexColumn, treeComplexData);
+                            ReflectionExtension.SetValueToDynamicObject((DynamicObject)treeComplexData, column, filterValue);
+                            ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, complexColumn, treeComplexData);
                             ReflectionExtension.SetValue(complexData, treeComplexColumn, data);
                         }
                         else
                         {
-                            ReflectionExtension.SetValueToDynamicObject(data, column, filterValue);
+                            ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, column, filterValue);
                             ReflectionExtension.SetValue(complexData, complexColumn, data);
                         }
                     }
@@ -1278,8 +1288,8 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
                         }
                         treeComplexData = ReflectionExtension.TryCreateInstance(prop.PropertyType);
                         ReflectionExtension.SetValue(treeComplexData, column, filterValue);
-                        ReflectionExtension.SetValue(tempObj, complexColumn, treeComplexData);
-                        ReflectionExtension.SetValue(complexData, treeComplexColumn, tempObj);
+                        ReflectionExtension.SetValue(tempObj!, complexColumn, treeComplexData);
+                        ReflectionExtension.SetValue(complexData, treeComplexColumn, tempObj!);
                     }
                     else
                     {
@@ -1299,7 +1309,7 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
             {
                 if (data is DynamicObject)
                 {
-                    ReflectionExtension.SetValueToDynamicObject(data, column, filterValue);
+                    ReflectionExtension.SetValueToDynamicObject((DynamicObject)data, column, filterValue);
                 }
                 else if (data is ExpandoObject)
                 {
@@ -1491,6 +1501,11 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
 #pragma warning restore BL0005
         };
 
+        if (ToolPanelMode)
+        {
+            return Column?.Type == ColumnType.String ? StringSubMenuItems : NumberSubMenuItems;
+        }
+
 #pragma warning disable BL0005
         if (!(Parent?.EnableAdaptiveUI == true) || (Parent?.EnableAdaptiveUI == true && Parent.AdaptiveUIMode.Equals(AdaptiveMode.Mobile) && !Parent.SyncfusionService.IsDeviceMode))
         {
@@ -1549,7 +1564,7 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
             IsSubMenuDialog = false;
         }
         
-        if (Args.ParentItem == null)
+        if (Args.ParentItem == null && !ToolPanelMode)
         {
             Args.Cancel = true;
         }
@@ -1577,7 +1592,28 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
     /// </remarks>
     internal async void OnMenuCreated()
     {
-        await this.contextMenu!.OpenAsync(null, null);
+        if (!ToolPanelMode)
+        {
+            await this.contextMenu!.OpenAsync(null, null);
+        }
+    }
+
+    private string GetToolPanelFilterLabel()
+    {
+        return Column?.Type switch
+        {
+            ColumnType.String => Localizer!.GetText(GridLocaleKeys.TextFilter),
+            ColumnType.Date => Localizer!.GetText(GridLocaleKeys.DateFilter),
+            ColumnType.DateOnly => Localizer!.GetText(GridLocaleKeys.DateFilter),
+            ColumnType.TimeOnly => Localizer!.GetText(GridLocaleKeys.TimeFilter),
+            ColumnType.DateTime => Localizer!.GetText(GridLocaleKeys.DateTimeFilter),
+            _ => Localizer!.GetText(GridLocaleKeys.NumberFilter)
+        };
+    }
+
+    private Task OpenToolPanelMenuAsync(MouseEventArgs args)
+    {
+        return contextMenu!.OpenAsync(args.ClientX, args.ClientY, true);
     }
 
     /// <summary>
@@ -1890,7 +1926,7 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
         object value2 = "";
         var filterOperator1 = "";
         var filterOperator2 = "";
-        isDialogClosed = true;
+        isDialogClosed = !ToolPanelMode;
         isSubMenuItemSelected = false;
         if (Parent?.FilterModule != null)
             Parent.FilterModule.IsSubMenuClick = false;
@@ -1926,7 +1962,7 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
             FirstAutoComplete?.Dispose();
             Parent.EventAggregator?.Trigger("CloseAdaptiveDialog", null!);
             Parent.EventAggregator?.Trigger("CloseColumnMenuAdaptiveDialog", null!);
-            await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
+            if (!ToolPanelMode) await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
             await Parent.FilterSettings.UpdateProperties("Columns", Parent.FilterSettings.Columns!);
             await Parent.FilterModule.FilterByColumn(this.Column?.Field!, Filter<TContent>.GetOperator(filterOperator!), value!, null, MatchCaseCheckBox?.Checked, Parent.FilterSettings.IgnoreAccent, null, null, Column?.Uid);
         }
@@ -1973,7 +2009,7 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
             SecondAutoComplete?.Dispose();
             Parent.EventAggregator?.Trigger("CloseAdaptiveDialog", null!);
             Parent.EventAggregator?.Trigger("CloseColumnMenuAdaptiveDialog", null!);
-            await Parent.FilterModule!.FilterDialogInstance?.HideAsync()!;
+            if (!ToolPanelMode) await Parent.FilterModule!.FilterDialogInstance?.HideAsync()!;
             await Parent.FilterSettings.UpdateProperties("Columns", Parent.FilterSettings.Columns!);
             var filteringArgs = new Syncfusion.Blazor.Grids.FilteringEventArgs()
             {
@@ -1981,12 +2017,12 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
                 FilterPredicates = predicateModels,
             };
             await Parent.ModelChanged(new ActionEventArgs<TContent>() { Columns = predicateModels, CurrentFilteringColumn = this.Column?.Field!, RequestType = Grids.Action.Filtering }, eventArgs: filteringArgs, requestType: "Filtering");
-            isDialogClosed = true;
-            Parent.FilterModule.ExcelDialog = false;
+            isDialogClosed = !ToolPanelMode;
+            Parent.FilterModule!.ExcelDialog = false;
 		}
         Parent.EventAggregator?.Trigger("CloseAdaptiveDialog", null!);
         Parent.EventAggregator?.Trigger("CloseColumnMenuAdaptiveDialog", null!);
-        await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
+		if (!ToolPanelMode) await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
         Parent.FilterModule.FilterIconIsClicked = false;
         Parent.EventAggregator?.Trigger("FilterComponentUpdate", null!);
         Parent.FilterModule.ExcelDialog = false;
@@ -2051,6 +2087,12 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
     /// </remarks>
     internal async void ClearBtnClick()
     {
+        if (ToolPanelMode)
+        {
+            isSubMenuItemSelected = false;
+            await InvokeAsync(StateHasChanged).ConfigureAwait(true);
+            return;
+        }
         isDialogClosed = true;
         if (Parent?.FilterModule != null)
         {
@@ -2077,6 +2119,16 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
     /// </remarks>
     internal async Task Closed(BeforeCloseEventArgs args)
     {
+        if (ToolPanelMode)
+        {
+            isSubMenuItemSelected = false;
+            if (Parent?.FilterModule != null)
+            {
+                Parent.FilterModule.IsSubMenuClick = false;
+            }
+            await InvokeAsync(StateHasChanged).ConfigureAwait(true);
+            return;
+        }
         try
         {
             if (!isDialogClosed && Parent?.FilterModule != null && Column?.Uid != null)
@@ -2289,27 +2341,41 @@ else if (Parent.EnableAdaptiveUI && isSubMenuItemSelected)
             Args.Item?.Text != Localizer.GetText(GridLocaleKeys.TimeFilter))
         {
             isSubMenuItemSelected = true;
-            Parent.FilterModule!.IsSubMenuClick = true;
             if (Args.Item != null && !string.IsNullOrEmpty(Args.Item.Id))
             {
                 SelectedFoperator = Args.Item.Id;
             }
-            if (!Parent.EnableAdaptiveUI)
+
+            if (ToolPanelMode)
             {
-                await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
-                this.contextMenu?.Close();
+                contextMenu?.Close();
             }
             else
             {
-                IsSubMenuDialog = false;
-                isDialogClosed = true;
-                this.SubMenuRef?.Close();
-                Parent.EventAggregator?.Trigger("CloseAdaptiveDialog", null!);
-                await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
+                Parent.FilterModule!.IsSubMenuClick = true;
+                if (!Parent.EnableAdaptiveUI)
+                {
+                    await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
+                    this.contextMenu?.Close();
+                }
+                else
+                {
+                    IsSubMenuDialog = false;
+                    isDialogClosed = true;
+                    this.SubMenuRef?.Close();
+                    Parent.EventAggregator?.Trigger("CloseAdaptiveDialog", null!);
+                    await Parent.FilterModule.FilterDialogInstance?.HideAsync()!;
+                }
             }
         }
         else if (Args.Item?.Text == Localizer.GetText(GridLocaleKeys.ClearFilter))
         {
+            if (ToolPanelMode)
+            {
+                contextMenu?.Close();
+                await Parent.FilterModule!.RemoveFilterColumnByField(this.Column?.Field!, this.Column?.Uid!);
+                return;
+            }
             isDialogClosed = true;
             Parent.FilterModule!.FilterIconIsClicked = false;
             Parent.EventAggregator?.Trigger("FilterComponentUpdate", null!);

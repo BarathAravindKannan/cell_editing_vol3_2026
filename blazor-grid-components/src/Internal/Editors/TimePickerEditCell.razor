@@ -4,8 +4,14 @@
 
 @using Syncfusion.Blazor.Calendars
 
-    
-@if (Column != null && Column.ValueType == typeof(TimeOnly))
+@if (IsMixedValue && Column?.ValueType == typeof(TimeOnly))
+{
+    <SfTimePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="TimeOnly?" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode="true"
+                  Value="@((TimeOnly?)null)" ValueChanged="@ValueChanged" Enabled="@(PreventAddForm ? false : Enabled)" @attributes="attributes">
+        <TimePickerEvents TValue="TimeOnly?" ValueChange="@ValueChange"></TimePickerEvents>
+    </SfTimePicker>
+}
+else if (Column != null && Column.ValueType == typeof(TimeOnly))
 {
     if (TimeOnly.TryParse(Value?.ToString(), out TimeOnly result)) {
         <SfTimePicker ID="@FieldName" Format="@(Column.ApplyFormatInEditMode ? Column.Format : null)" TValue="TimeOnly" Placeholder="@PlaceHolder" FloatLabelType="@FloatLabelType" StrictMode=true
@@ -47,14 +53,13 @@ else if (Column != null && Column.ValueType == typeof(TimeOnly?))
             };
         }
 
-        Value = Parent?.PropHelper?.GetObject(Column?.Field!, RowData!);
+        var value = Parent?.PropHelper?.GetObject(Column?.Field!, RowData!);
+        Value = IsMixedValue ? null : value;
     }
 
-    internal void ValueChange<T>(ChangeEventArgs<T> args)
+    internal Task ValueChange<T>(ChangeEventArgs<T> args)
     {
-        Value = args.Value;
-        if (Parent != null && Parent.EditModule != null)
-        Parent.EditModule.SetValue<T>(args.Value, Column?.Field!);
+        return SetEditorValue(args.Value);
     }
 }
 

@@ -16,7 +16,14 @@
 }
 else
 {
+    @if (ToolPanelEditorContext == null)
+    {
     <SfCheckBox ID=@FieldName Label="@Label" Checked="@(Value != null ? (bool)Value : false)" ValueChange="ValueChange" Disabled="@(PreventAddForm ? true : !Enabled)" @attributes="@attributes" TChecked="bool"></SfCheckBox>
+    }
+    else
+    {
+    <SfCheckBox ID=@FieldName Label="@Label" Checked="@(Value != null ? (bool)Value : false)" ValueChange="ValueChange" Disabled="@(PreventAddForm ? true : !Enabled)" @attributes="@attributes" Indeterminate="@IsMixedValue" TChecked="bool"></SfCheckBox>
+    }
 }
 
 @code{
@@ -42,14 +49,12 @@ else
             };
         }
         var value = string.IsNullOrEmpty(Column?.Field) ? false : Parent?.PropHelper?.GetObject(Column!.Field!, RowData!);
-        Value = value != null ? (bool)value : false;
+        Value = IsMixedValue ? null : value != null ? (bool)value : false;
     }
 
-    internal void ValueChange(Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> args)
+    internal Task ValueChange(Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> args)
     {
-        Value = args.Checked;
-        if (Parent != null && Parent.EditModule != null)
-        Parent.EditModule.SetValue<bool>(args.Checked, Column?.Field!);
+        return SetEditorValue(args.Checked);
     }
 
     private bool UpdateCheckState()

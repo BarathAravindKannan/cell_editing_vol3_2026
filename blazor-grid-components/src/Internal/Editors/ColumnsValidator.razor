@@ -23,6 +23,9 @@
     [Parameter]
     public Action<ValidationResult>? OnValidated { get; set; }
 
+    [Parameter]
+    public bool ToolPanelMode { get; set; }
+
     internal Validator Validator { get; set; } = new Validator();
     ValidationMessageStore? _store;
     ValidationMessageStore? _customStore;
@@ -38,6 +41,12 @@
     private void ValidateFieldIdentifier(FieldIdentifier identifier, bool hasFailed = false, bool isComplexField = true, string uid = null!)
     {
         string fieldName = identifier.FieldName;
+        if (ToolPanelMode)
+        {
+            ValidateToolPanelField(identifier, hasFailed, uid);
+            return;
+        }
+
         Type? modelType = identifier.Model?.GetType();
         PropertyInfo? type = modelType?.GetProperty(fieldName);
         object? value = (bool)(modelType?.BaseType?.Name?.Equals("ComponentBase", StringComparison.Ordinal) ?? false) 
@@ -99,6 +108,39 @@
                 ? complexFieldIdentifier
                 : identifier;
             _store?.Add(storeIdentifier, result.Message!);
+        }
+        OnValidated?.Invoke(result);
+    }
+
+    private void ValidateToolPanelField(FieldIdentifier identifier, bool hasFailed, string uid)
+    {
+        var column = GridUtils.GetColumns(Parent!).FirstOrDefault(candidate => candidate.Uid == uid);
+        if (column == null || string.IsNullOrEmpty(column.Field))
+        {
+            return;
+        }
+
+        string fieldName = column.Field;
+        object? value = Parent?.PropHelper?.GetObject(fieldName, identifier.Model);
+        Type? propertyType = column.ValueType ?? value?.GetType();
+        object? rules = null;
+        ValidationRules?.TryGetValue(uid, out rules);
+        var context = new ValidationContext
+        {
+            FieldName = fieldName,
+            ValidationRules = rules
+        };
+        var result = new ValidationResult
+        {
+            FieldName = fieldName,
+            Uid = uid
+        };
+        Validator?.TryValidate(value!, propertyType ?? typeof(object), context, result);
+        _store?.Clear(identifier);
+        bool hasExistingValidationMessage = CurrentEditContext!.GetValidationMessages(identifier).Any();
+        if (!result.IsValid && !hasExistingValidationMessage)
+        {
+            _store?.Add(identifier, result.Message!);
         }
         OnValidated?.Invoke(result);
     }

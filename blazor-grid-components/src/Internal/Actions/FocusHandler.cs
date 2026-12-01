@@ -1102,11 +1102,9 @@ namespace Syncfusion.Blazor.Grids.Internal
                             var firstCell = firstRow?.Cells?.Where(_ => _.Visible && _.CellType != CellType.RowDrag).FirstOrDefault();
                             if (firstRow != null && firstCell != null)
                             {
-                                ClearCurrent();
-                                SetCurrent(firstRow, firstCell, true);
-                                _parent.SoftRefresh = true;
-                                _parent.EventAggregator.Trigger("RowStateChanged", firstRow);
-                                await Focus(firstRow.Uid!, firstCell.Uid!, "MoveRightCell", keyCombination, cellColIndex: (firstCell.Index ?? -1) + 1).ConfigureAwait(true);
+                                await FocusCell(
+                                    row: firstRow,cell: firstCell,keyCombination: keyCombination!, actions: Array.Empty<string>(),
+                                    e: e!,navigator: (0, 0),resolvedAction: action).ConfigureAwait(true);
                             }
                         }
                         return;

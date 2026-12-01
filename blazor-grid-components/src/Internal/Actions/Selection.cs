@@ -165,7 +165,7 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         #region Row Selection Methods
 
-        public async Task SelectRows(object rowIndexes)
+        public async Task SelectRows(object rowIndexes, bool focusLastRow = true)
         {
             if (!Parent.AllowSelection || Parent.SelectionSettings!.Mode.Equals(SelectionMode.Cell))
             {
@@ -201,7 +201,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                     }
                     _row = _dataRows?[(int)index];
                 }
-                isSelectionMethodInvoked = index == indexes[length];
+                isSelectionMethodInvoked = focusLastRow && index == indexes[length];
                 await SelectByRow(_row!, null!, isSelectionMethodInvoked).ConfigureAwait(true);
                 isSelectionMethodInvoked = false;
             }
@@ -348,7 +348,6 @@ namespace Syncfusion.Blazor.Grids.Internal
                     rowToSelect.Cells.ForEach(cell => cell.IsSelected = true);
                 }
                 Parent.DomVirtualModule?.CaptureSelectionState(rowToSelect);
-
                 Parent.SelectedRowIndexes.Add(rowIndex);
                 if (IsCheckBoxPersistSelection())
                 {
@@ -490,7 +489,7 @@ namespace Syncfusion.Blazor.Grids.Internal
             {
                 _range?.Reverse();
             }
-            if (_range != null)
+            if (_range != null && !CtrlShiftSelection)
             {
                 foreach (var record in selectedRecords)
                 {
@@ -1328,10 +1327,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                         await (Parent.GridEvents?.RowDeselected.InvokeAsync(selectedArgs))!.ConfigureAwait(true)!;
                 }
             }
-            if (Parent.EnableDomVirtualization)
+            if (Parent?.EnableDomVirtualization == true)
             {
                 Parent.DomVirtualModule?.ClearRetainedRowSelectionState(except?.Index, !IsBothMode());
-                Parent.SelectedRowIndexes.RemoveAll(index => index != except?.Index);
+                Parent.SelectedRowIndexes?.RemoveAll(index => index != except?.Index);
             }
             _lastSelectedRow = null!;
         }
@@ -1909,6 +1908,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                 return;
             }
 
+            var selectedCell = rowToSelect?.Cells?[cellIndex];
             object currrentCellValue = string.IsNullOrEmpty(rowToSelect?.Cells?[cellIndex]?.Column?.Field) ? null! : DataUtil.GetObject(rowToSelect?.Cells?[cellIndex]?.Column?.Field ?? "", rowToSelect?.Data ?? new object());
             if (Parent.GridEvents?.CellSelecting.HasDelegate == true || Parent.IsRenderedFromTreeGrid || Parent.IsRenderedFromPivotTable)
             {
@@ -1923,6 +1923,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                     RowIndex = (int)rowToSelect?.Index!,
                     CurrentValue = currrentCellValue,
                     PreviousValue = _lastSelectedCellValue,
+                    IsForeignKey = selectedCell?.Column?.IsForeignColumn() == true,
+                    ForeignKeyValue = selectedCell?.Column?.IsForeignColumn() == true ? GridUtils.GetCellValue(selectedCell, rowToSelect!) : null,
                     Parent = Parent
                 };
                 if (e != null && e.Type == "keydown" && e.IsKeyEvent)
@@ -1955,7 +1957,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                 _lastSelectedRow = rowToSelect!;
             }
             Parent.SoftRefresh = true;
-            Parent.DomVirtualModule?.CaptureSelectionState(rowToSelect);
+            if (rowToSelect != null)
+            {
+                Parent.DomVirtualModule?.CaptureSelectionState(rowToSelect);
+            }
 
             if (!Parent.IsEdit && isSelectionMethodInvoked && Parent.FocusModule != null && !InvokedFromClient)
             {
@@ -1979,6 +1984,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                     IsShiftPressed = e?.ShiftKey ?? false,
                     CurrentValue = currrentCellValue,
                     PreviousValue = _lastSelectedCellValue,
+                    IsForeignKey = selectedCell?.Column?.IsForeignColumn() == true,
+                    ForeignKeyValue = selectedCell?.Column?.IsForeignColumn() == true ? GridUtils.GetCellValue(selectedCell, rowToSelect!) : null,
                     Parent = Parent
                 };
                 if (e != null && e.Type == "keydown" && e.IsKeyEvent)
@@ -2338,6 +2345,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                                 RowIndex = (int)_row.Index!,
                                 IsCtrlPressed = evt?.CtrlKey ?? false,
                                 IsShiftPressed = evt?.ShiftKey ?? false,
+                                IsForeignKey = _cell?.Column?.IsForeignColumn() == true,
+                                ForeignKeyValue = _cell?.Column?.IsForeignColumn() == true ? GridUtils.GetCellValue(_cell, _row) : null,
                                 Parent = Parent
                             };
                             if (evt != null && evt.Type == "keydown" && evt.IsKeyEvent)
@@ -2359,7 +2368,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                             }
                         }
 
-                        _cell.IsSelected = false;
+                        if (_cell != null)
+                        {
+                            _cell.IsSelected = false;
+                        }
 
                         if (Parent.GridEvents?.CellDeselected.HasDelegate == true || Parent.IsRenderedFromTreeGrid || Parent.IsRenderedFromPivotTable)
                         {
@@ -2372,6 +2384,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                                 RowIndex = (int)_row.Index!,
                                 IsCtrlPressed = evt?.CtrlKey ?? false,
                                 IsShiftPressed = evt?.ShiftKey ?? false,
+                                IsForeignKey = _cell?.Column?.IsForeignColumn() == true,
+                                ForeignKeyValue = _cell?.Column?.IsForeignColumn() == true ? GridUtils.GetCellValue(_cell, _row) : null,
                                 Parent = Parent
                             };
                             if (evt != null && evt.Type == "keydown" && evt.IsKeyEvent)
@@ -2471,6 +2485,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                     CellIndex = (int)cellIndex!,
                     IsCtrlPressed = evt?.CtrlKey ?? false,
                     IsShiftPressed = evt?.ShiftKey ?? false,
+                    IsForeignKey = _cell?.Column?.IsForeignColumn() == true,
+                    ForeignKeyValue = _cell?.Column?.IsForeignColumn() == true ? GridUtils.GetCellValue(_cell, _row) : null,
                     Parent = Parent
                 };
                 if (evt != null && evt.Type == "keydown" && evt.IsKeyEvent)
@@ -2505,6 +2521,8 @@ namespace Syncfusion.Blazor.Grids.Internal
                     RowIndex = (int)_row.Index!,
                     IsCtrlPressed = evt?.CtrlKey ?? false,
                     IsShiftPressed = evt?.ShiftKey ?? false,
+                    IsForeignKey = _cell?.Column?.IsForeignColumn() == true,
+                    ForeignKeyValue = _cell?.Column?.IsForeignColumn() == true ? GridUtils.GetCellValue(_cell, _row) : null,
                     Parent = Parent
                 };
                 if (evt != null && evt.Type == "keydown" && evt.IsKeyEvent)
@@ -2526,7 +2544,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                     _row.Cells?.ForEach(x => x.IsSelected = false);
                 }
             }
-            Parent.DomVirtualModule?.CaptureSelectionState(_row);
+            if (_row != null)
+            {
+                Parent.DomVirtualModule?.CaptureSelectionState(_row);
+            }
 
             Parent.SoftRefresh = true;
 
@@ -3252,7 +3273,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
                 if (Parent.EnableDomVirtualization)
                 {
-                    Parent.DomVirtualModule?.CaptureSelectionState(Row);
+                    if (Row != null)
+                    {
+                        Parent.DomVirtualModule?.CaptureSelectionState(Row);
+                    }
                 }
             }
         }
@@ -3343,9 +3367,9 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
         }
 
-        private static List<GridSelectedCell<T>> BuildSelectedCells(Row<object> row)
+        private static List<SelectedCellInfo<T>> BuildSelectedCells(Row<object> row)
         {
-            var cells = new List<GridSelectedCell<T>>();
+            var cells = new List<SelectedCellInfo<T>>();
             if (row.Cells == null)
             {
                 return cells;
@@ -3362,7 +3386,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                 {
                     foreignKeyValue = DataUtil.GetObject(cell.Column.ForeignKeyValue, foreignData.First())?.ToString();
                 }
-                cells.Add(new GridSelectedCell<T>()
+                cells.Add(new SelectedCellInfo<T>()
                 {
                     RowIndex = row.Index ?? -1,
                     CellIndex = cell.Index ?? -1,
@@ -3376,9 +3400,9 @@ namespace Syncfusion.Blazor.Grids.Internal
             return cells;
         }
 
-        internal List<GridSelectedCell<T>> GetSelectedCells()
+        internal List<SelectedCellInfo<T>> GetSelectedCells()
         {
-            var result = new List<GridSelectedCell<T>>();
+            var result = new List<SelectedCellInfo<T>>();
             if (!Parent.AllowSelection || IsRowMode() || Parent.Rows == null)
             {
                 return result;

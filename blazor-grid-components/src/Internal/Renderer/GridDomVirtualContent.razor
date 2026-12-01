@@ -32,7 +32,13 @@
 *@
 
 <!-- GRIDCONTENT CONTAINER (full structure for DOM virtualization) -->
-<div class="@GetGridContentClass()" style="@GetGridContentStyle()" @onclick="@(Parent?.EditModule != null ? Parent.EditModule.HandleContentClickEdit : null)">
+<div class="@GetGridContentClass()" style="@GetGridContentStyle()" @onclick="@(async () =>
+    {
+        if (Parent?.EditModule != null)
+        {
+            await Parent.EditModule.HandleContentClickEdit();
+        }
+    })">
     
     <!-- CONTENT AREA (e-content wrapper) -->
     <div class="@GetContentClassName()" 
@@ -173,9 +179,11 @@
     private bool _fetching;
     private bool _refreshAfterFetch;
     private bool _windowChanged;
-    private bool _observingDetails;
+    private long _measurementGeneration;
+    private int _viewportWidth;
     private int _firstVisibleIndex;
     private int _visibleRowCount;
+    private string? _rowLayoutSignature;
 
     public int ScrollRowCount
     {
@@ -195,18 +203,15 @@
         }
     }
     public int CurrentScrollTop { get; set; } = 0;
-    public int ViewportHeight => GetResolvedViewportHeight();
-    private int AddedBottomCount => Parent?.DomVirtualModule?.AddedBottomCount ?? 0;
-    // The unsaved bottom add form takes one row of scroll space on top of the data rows.
-    private int TrackRowCount => ScrollRowCount + AddedBottomCount;
-    // Uniform rows plus the heights of the expanded detail rows (zero without a DetailTemplate expansion).
-    public long TotalDataHeight => ((long)TrackRowCount * RowHeight) + (Parent?.DomVirtualModule?.DetailTotalHeight ?? 0);
-    public int RowHeight => Parent?.RowHeight > 0 ? (int)Parent.RowHeight : 30;
+    public int ViewportHeight { get; private set; }
+    public double EstimatedRowHeight => Parent?.VirtualScrollModule?.RHeight > 0 ? Parent.VirtualScrollModule.RHeight : 30;
+    public long MeasurementGeneration => _measurementGeneration;
+    public double TotalDataHeight => Parent?.DomVirtualModule?.TotalDataHeight ?? 0;
     private double ScrollAmplificationFactor { get; set; } = 1.0;
     public int BrowserMaxScrollHeight { get; set; } = 32767000;
 
-    private long CurrentRowOffset { get; set; }
-    private long TranslateY { get; set; }
+    private double CurrentRowOffset { get; set; }
+    private double TranslateY { get; set; }
     private int CurrentStartIndex { get; set; }
     private int RenderedEndIndex { get; set; }
 
@@ -236,23 +241,35 @@
         await base.OnInitializedAsync();
     }
 
-    private int GetResolvedViewportHeight()
+    public bool SetViewportSize(int height, int width)
     {
-        string? height = Parent?.Height;
-        if (!string.IsNullOrEmpty(height))
+        bool changed = false;
+        if (height > 0 && height != ViewportHeight)
         {
-            string numeric = height.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? height.Substring(0, height.Length - 2) : height;
-            if (double.TryParse(numeric, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value) && value > 0)
-            {
-                return (int)value;
-            }
+            ViewportHeight = height;
+            changed = true;
         }
-        return 300;
+        if (width > 0 && width != _viewportWidth)
+        {
+            _viewportWidth = width;
+            Parent?.DomVirtualModule?.ResetRowHeightGeometry(ScrollRowCount, EstimatedRowHeight);
+            changed = true;
+        }
+        return changed;
     }
 
     protected override async Task OnParametersSetAsync()
     {
         if (Parent == null || ContentParameters == null) return;
+
+        string layoutSignature = GetRowLayoutSignature();
+        bool layoutChanged = _rowLayoutSignature != null && !string.Equals(_rowLayoutSignature, layoutSignature, StringComparison.Ordinal);
+        _rowLayoutSignature = layoutSignature;
+        if (layoutChanged)
+        {
+            Parent.DomVirtualModule?.ResetRowHeightGeometry(ScrollRowCount, EstimatedRowHeight);
+            Parent.DomVirtualModule?.BeginRowHeightWindow();
+        }
 
         // Reload only when the data source instance or its size changed (no per-item comparison of the whole dataset).
         IEnumerable<object>? source = ContentParameters.Data;
@@ -267,6 +284,14 @@
         {
             _sourceReference = source;
             await GenerateRows();
+            if (Parent.DomVirtualModule != null)
+            {
+                await Parent.DomVirtualModule.ApplyScrollAnchorAsync();
+            }
+        }
+        else if (layoutChanged)
+        {
+            await UpdateRenderedRows(true);
         }
 
         await base.OnParametersSetAsync();
@@ -278,7 +303,7 @@
         {
             await UpdateRenderedRows();
         }
-        else if (_windowChanged)
+        if (_windowChanged)
         {
             _windowChanged = false;
             DomVirtualHandler<TContent>? domVirtual = Parent?.DomVirtualModule;
@@ -287,11 +312,9 @@
                 await domVirtual.ApplyPendingInputValuesAsync();
             }
             await RestoreFocusAfterWindowChangeAsync();
-            if (Parent != null && Parent.IsRendered && domVirtual != null && (domVirtual.HasDetails || _observingDetails))
+            if (Parent != null && Parent.IsRendered && domVirtual != null)
             {
-                // Observe the rendered detail rows so their real height replaces the estimate (also when the template content resizes).
-                _observingDetails = domVirtual.HasDetails;
-                await Parent.InvokeMethod("sfBlazor.Grid.observeDomVirtualDetails", new object[] { Parent.DataId }).ConfigureAwait(true);
+                await Parent.InvokeMethod("sfBlazor.Grid.observeDomVirtualRows", new object[] { Parent.DataId, MeasurementGeneration, Parent.Height }).ConfigureAwait(true);
             }
         }
         await base.OnAfterRenderAsync(firstRender);
@@ -308,6 +331,15 @@
         _generatedDataRef = cache;
         _lastTotal = Parent.TotalItemCount;
         return changed;
+    }
+
+    private string GetRowLayoutSignature()
+    {
+        string wrapMode = Parent?.TextWrapSettings?.WrapMode.ToString() ?? string.Empty;
+        string columns = Parent == null
+            ? string.Empty
+            : string.Join("|", GridUtils.GetColumns(Parent).Select(column => $"{column.Field}:{column.Width}:{column.Visible}"));
+        return $"{Parent?.AllowTextWrap}:{wrapMode}:{columns}";
     }
 
     private object? GetRecord(int index)
@@ -363,6 +395,7 @@
         RenderedEndIndex = 0;
         // Flattens grouped data into visible entries (or leaves group mode when the data is not grouped any more).
         Parent?.DomVirtualModule?.BuildGroupEntries(ContentParameters?.Data);
+        Parent?.DomVirtualModule?.ResetRowHeightGeometry(ScrollRowCount, EstimatedRowHeight);
         if (IsGroupMode)
         {
             _items = null;
@@ -421,14 +454,16 @@
         }
 
         
-        int visibleRowCount = (ViewportHeight / RowHeight) + 1;
+        int bootstrapCount = Math.Max(1, Parent.PageSettings?.PageSize ?? 12);
+        (int firstVisible, double rowOffset, int visibleRowCount) = GetEffectiveScrollState(bootstrapCount);
 
         // Default buffer is one viewport on each side so a wheel/drag step never outruns the rendered window.
         // At least one row of buffer so the row above/below the focused row is always rendered for keyboard navigation.
-        int rowBuffer = Math.Max(1, Parent.DomVirtualizationSettings?.RowBuffer ?? visibleRowCount);
+        int rowBuffer = Math.Max(1, Parent.DomVirtualizationSettings?.RowBuffer != null
+            ? Parent.DomVirtualizationSettings.GetEffectiveRowBuffer()
+            : visibleRowCount);
         int maxPool = Parent.DomVirtualizationSettings?.GetEffectiveMaxPoolSize() ?? 500;
 
-        (int firstVisible, long rowOffset) = GetEffectiveScrollState(visibleRowCount);
         CurrentRowOffset = rowOffset;
         _firstVisibleIndex = firstVisible;
         _visibleRowCount = visibleRowCount;
@@ -461,11 +496,20 @@
         EnsureWindowRows(startIndex, endIndex);
 
         DomVirtualHandler<TContent>? domVirtualState = Parent.DomVirtualModule;
+        bool windowChanged = startIndex != CurrentStartIndex || endIndex != RenderedEndIndex;
+        if (windowChanged)
+        {
+            domVirtualState?.BeginRowHeightWindow(startIndex, endIndex);
+        }
         List<Row<object>> windowRows = new(endIndex - startIndex);
         for (int index = startIndex; index < endIndex; index++)
         {
             if (_rowCache.TryGetValue(index, out Row<object>? row))
             {
+                if (!row.IsDetailRow)
+                {
+                    domVirtualState?.RegisterRenderedRowHeight(row.Uid, index);
+                }
                 windowRows.Add(row);
                 // Details are keyed by the data row index (equal to the window index without grouping).
                 if (domVirtualState != null && domVirtualState.HasDetails && row.IsDataRow && row.Index is int dataIndex && domVirtualState.TryGetDetailRow(dataIndex, out Row<object> detailRow))
@@ -495,7 +539,12 @@
         _windowChanged = true;
         CurrentStartIndex = startIndex;
         RenderedEndIndex = endIndex;
-        TranslateY = (Parent.DomVirtualModule?.TopOf(firstRenderedIndex, RowHeight) ?? ((long)firstRenderedIndex * RowHeight)) - CurrentRowOffset;
+        double rowTop = Parent.DomVirtualModule?.TopOf(firstRenderedIndex) ?? (firstRenderedIndex * EstimatedRowHeight);
+        if (firstRenderedIndex == 0 && domVirtualState?.HasAddedTopRows == true)
+        {
+            rowTop = 0;
+        }
+        TranslateY = rowTop - CurrentRowOffset;
 
         await InvokeAsync(StateHasChanged);
     }
@@ -700,34 +749,42 @@
         }
     }
 
-    private (int FirstVisible, long RowOffset) GetEffectiveScrollState(int visibleRowCount)
+    private (int FirstVisible, double RowOffset, int VisibleRowCount) GetEffectiveScrollState(int bootstrapCount)
     {
         if (ScrollRowCount <= 0)
         {
-            return (0, 0);
+            return (0, 0, 0);
         }
 
-        long additionalPixels = Math.Max(0, TotalDataHeight - BrowserMaxScrollHeight);
-        long maxScrollable = Math.Max(1, Math.Min(TotalDataHeight, BrowserMaxScrollHeight) - ViewportHeight);
-        bool nearBottom = CurrentScrollTop >= maxScrollable - 1;
+        double additionalPixels = Math.Max(0, TotalDataHeight - BrowserMaxScrollHeight);
+        double maxScrollable = Math.Max(1, Math.Min(TotalDataHeight, BrowserMaxScrollHeight) - ViewportHeight);
+        double physicalScrollTop = Math.Min(CurrentScrollTop, maxScrollable);
+        bool nearBottom = physicalScrollTop >= maxScrollable - 1;
+        double effectiveScrollTop;
         if (nearBottom)
         {
-            DomVirtualHandler<TContent>? bottomDetails = Parent?.DomVirtualModule;
-            int firstAtBottom = bottomDetails != null && bottomDetails.HasDetails
-                ? Math.Min(ScrollRowCount - 1, bottomDetails.IndexAt(Math.Max(0, TotalDataHeight - ViewportHeight), RowHeight))
-                : Math.Max(0, TrackRowCount - visibleRowCount);
-            return (firstAtBottom, additionalPixels);
+            effectiveScrollTop = Math.Max(0, TotalDataHeight - ViewportHeight);
+        }
+        else
+        {
+            double scrollPercent = Math.Min(1d, Math.Max(0d, physicalScrollTop / maxScrollable));
+            effectiveScrollTop = physicalScrollTop + (scrollPercent * additionalPixels);
+        }
+        double rowOffset = effectiveScrollTop - physicalScrollTop;
+        DomVirtualHandler<TContent>? geometry = Parent?.DomVirtualModule;
+        int firstVisible = geometry != null
+            ? Math.Min(ScrollRowCount - 1, geometry.IndexAt(effectiveScrollTop))
+            : Math.Min(ScrollRowCount - 1, (int)(effectiveScrollTop / EstimatedRowHeight));
+        if (ViewportHeight <= 0)
+        {
+            return (firstVisible, rowOffset, Math.Min(ScrollRowCount, bootstrapCount));
         }
 
-        double scrollPercent = Math.Min(1d, Math.Max(0d, CurrentScrollTop / (double)maxScrollable));
-        long rowOffset = (long)Math.Floor(scrollPercent * additionalPixels);
-        long effectiveScrollTop = CurrentScrollTop + rowOffset;
-        // With expanded details the row at an offset comes from the sorted detail list (O(log k)), not from a division.
-        DomVirtualHandler<TContent>? details = Parent?.DomVirtualModule;
-        int firstVisible = details != null && details.HasDetails
-            ? Math.Min(ScrollRowCount - 1, details.IndexAt(effectiveScrollTop, RowHeight))
-            : (int)Math.Min(ScrollRowCount - 1, effectiveScrollTop / RowHeight);
-        return (firstVisible, rowOffset);
+        double lastVisibleOffset = Math.Min(TotalDataHeight, effectiveScrollTop + ViewportHeight - 0.01);
+        int lastVisible = geometry != null
+            ? Math.Min(ScrollRowCount - 1, geometry.IndexAt(lastVisibleOffset))
+            : Math.Min(ScrollRowCount - 1, (int)(lastVisibleOffset / EstimatedRowHeight));
+        return (firstVisible, rowOffset, Math.Max(1, lastVisible - firstVisible + 1));
     }
 
     #endregion
@@ -741,6 +798,7 @@
     private void SetRenderedRows(List<Row<object>> rows)
     {
         RenderedRows = rows;
+        _measurementGeneration++;
         if (Parent != null)
         {
             Parent.Rows = rows;
@@ -835,6 +893,7 @@
     {
         if (args is int scrollTop)
         {
+            Parent?.DomVirtualModule?.ClearScrollAnchor();
             CurrentScrollTop = scrollTop;
             await UpdateRenderedRows();
         }
@@ -894,30 +953,21 @@
     private string GetContentClassName()
     {
         if (Parent == null) return "e-content";
-        
-        string className = "e-content";
-        if (!string.Equals("auto", Parent.Height, StringComparison.Ordinal))
-        {
-            className = $"{className} e-yscroll";
-        }
-        
-        return className;
+        return "e-content e-yscroll";
     }
 
     private string GetContentStyle()
     {
-        // e-content owns only position and height
-        // Overflow is handled by e-yscroll class
-        if (Parent == null) return "position: relative; height: 300px;";
+        if (Parent == null) return "position: relative; height: 0px;";
         
         string styleText = "position: relative;";
-        if (!string.Equals("auto", Parent.Height, StringComparison.Ordinal))
+        if (!IsAutomaticHeight(Parent.Height))
         {
             styleText = $"{styleText} height: {GridUtils.FormarUnit(Parent.Height)};";
         }
         else
         {
-            styleText = $"{styleText} height: 300px;";
+            styleText = $"{styleText} height: 0px;";
         }
         
         return styleText;
@@ -929,7 +979,7 @@
         string styleText = "";
         if (Parent == null || Parent.VirtualScrollModule == null) return styleText;
         
-        styleText = $"transform: translate({Parent.VirtualScrollModule.TranslateX}px,{TranslateY}px); ";
+        styleText = $"transform: translate({Parent.VirtualScrollModule.TranslateX}px,{FormatPixels(TranslateY)}px); ";
         
         if (Parent.EnableColumnVirtualization && Parent.FreezeModule!.GetFrozenCount() == 0)
         {
@@ -943,7 +993,7 @@
             styleText = string.Concat(styleText, $"{display}");
         }
         
-        if (Parent.FreezeModule!.GetFrozenCount() == 0 && Parent.EnableColumnVirtualization && !Parent.EnableVirtualization && (Parent.Height == "auto" || Parent.Height == "100%"))
+        if (Parent.FreezeModule!.GetFrozenCount() == 0 && Parent.EnableColumnVirtualization && !Parent.EnableVirtualization && (IsAutomaticHeight(Parent.Height) || Parent.Height == "100%"))
         {
             styleText = string.Concat(styleText, " ;position:unset");
         }
@@ -953,34 +1003,23 @@
 
     private string GetScrollbarTrackStyles()
     {
-        int effectiveHeight = (int)Math.Min(TotalDataHeight * ScrollAmplificationFactor, BrowserMaxScrollHeight);
+        double effectiveHeight = Math.Min(TotalDataHeight * ScrollAmplificationFactor, BrowserMaxScrollHeight);
 
-        return $"width: 1px; height: {effectiveHeight}px; position: relative;";
+        return $"width: 1px; height: {FormatPixels(effectiveHeight)}px; position: relative;";
     }
 
     private string GetVirtualTrackStyles()
     {
-        // Task 01: Mirrors GridVirtualContent.razor GetVirtualTrackStyles() method
-        // Height = total items * row height (gives complete scroll track height)
         if (Parent == null || Parent.VirtualScrollModule == null) return "height: 0px; width: 100%;";
-        
-        int height = 0;
-        int itemCount = TrackRowCount;
-        
-        if (itemCount == 0)
-        {
-            itemCount = TotalCount;
-        }
-        
-        // Task 01: Ensure RHeight is set, fallback to RowHeight if needed
-        int effectiveRowHeight = Parent.VirtualScrollModule.RHeight > 0 
-            ? Parent.VirtualScrollModule.RHeight 
-            : (Parent.RowHeight > 0 ? (int)Parent.RowHeight : RowHeight);
-        
-        height = (int)Math.Min(((long)itemCount * effectiveRowHeight) + (Parent.DomVirtualModule?.DetailTotalHeight ?? 0), BrowserMaxScrollHeight);
-        
-        return $"height: {height}px; width:100%;";
+        double height = Math.Min(TotalDataHeight, BrowserMaxScrollHeight);
+        return $"height: {FormatPixels(height)}px; width:100%;";
     }
+
+    private static bool IsAutomaticHeight(string? height) =>
+        string.IsNullOrWhiteSpace(height) || string.Equals("auto", height, StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatPixels(double value) =>
+        value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
 
     #endregion
 

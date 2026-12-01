@@ -31,6 +31,17 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private Row<object> DropRow;
 
+        // DOM virtualization only: the dragged record and its primary-key value captured at drag start (rows are recycled while scrolling).
+        private object? _domDragRecord;
+
+        private string? _domDragKey;
+
+        private int _domDragIndex = -1;
+
+        private bool _isDomReorderRunning;
+
+        private bool _isDomDataChanged;
+
         #endregion
 
         #region Constructor & Initialization
@@ -89,7 +100,9 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
             else
             {
-                List<T> currentViewRecords = await destInstance.Value.Parent.GetCurrentViewRecordsAsync().ConfigureAwait(true);
+                List<T> currentViewRecords = destInstance.Value.Parent.EnableDomVirtualization && !destInstance.Value.Parent.EnableVirtualization && withinBothGrid
+                    ? (destInstance.Value.Parent.CurrentViewData?.Cast<T>().ToList() ?? new List<T>())
+                    : await destInstance.Value.Parent.GetCurrentViewRecordsAsync().ConfigureAwait(true);
                 SelectedRecords = withinBothGrid ? (_parent.EnableVirtualization && destInstance.Value.Parent.VirtualScrollModule != null && destInstance.Value.Parent.VirtualScrollModule.GeneratedData?.Count > 0 ?
                                   new List<T> { (T)destInstance.Value.Parent.VirtualScrollModule.GeneratedData[fromIndex].FirstOrDefault()! } :
                                   new List<T> { currentViewRecords[fromIndex] }) : await destInstance.Value.Parent.GetSelectedRecordsAsync().ConfigureAwait(true);
@@ -101,7 +114,16 @@ namespace Syncfusion.Blazor.Grids.Internal
                 SelectedRecords = (SelectedIndexes != null && SelectedIndexes.Contains(fromIndex)) ? SelectedRecords : new List<T>();
             }
 
-            if (SelectedRecords.Count == 0)
+            if (SelectedRecords.Count == 0 && _parent.EnableDomVirtualization && !_parent.EnableVirtualization && !(_parent.AllowGrouping && _parent.GroupSettings?.Columns?.Length > 0))
+            {
+                // Parent.Rows is only the rendered window here, so the dragged record comes from the drag start capture or the absolute index.
+                T? dragged = await ResolveDomDragRecordAsync(fromIndex).ConfigureAwait(true);
+                if (dragged != null)
+                {
+                    SelectedRecords.Add(dragged);
+                }
+            }
+            else if (SelectedRecords.Count == 0)
             {
                 List<T> CurrentRecords = await _parent.GetCurrentViewRecordsAsync().ConfigureAwait(true);
                 if (_parent.EnableVirtualization && !(_parent.AllowGrouping && _parent.GroupSettings != null && _parent.GroupSettings.Columns?.Length > 0))
@@ -262,6 +284,7 @@ namespace Syncfusion.Blazor.Grids.Internal
             if ((!_parent.DataManager.DataAdaptor.IsRemote() || _parent.DataManager.Adaptor == Adaptors.GraphQLAdaptor) && ((isDragWithinGrid && action == "add") || !isDragWithinGrid))
             {
                 _parent.IsRowReordered = true;
+                _isDomDataChanged = true;
                 var dropEventArgs = new RowDroppedEventArgs<T>
                 {
                     FromIndex = fromIndex,
@@ -280,7 +303,7 @@ namespace Syncfusion.Blazor.Grids.Internal
 
             if (isDragWithinGrid && action == "delete")
             {
-                await ReorderRows(fromIndex, toIndex, "add", true, targetClass, targetId, fromUid: fromUid, toUid: toUid, clientX: clientX, clientY: clientY).ConfigureAwait(true);
+                await ReorderRowsCore(fromIndex, toIndex, "add", true, targetClass, targetId, fromUid: fromUid, toUid: toUid, clientX: clientX, clientY: clientY).ConfigureAwait(true);
             }
             if(action == "add" && _parent.EditModule!.IsCellEditMode() && _parent.IsEdit && _parent.Rows != null && _parent.CurrentViewData != null)
             {
@@ -343,8 +366,10 @@ namespace Syncfusion.Blazor.Grids.Internal
                 {
                     int dragIndex = fromIndex;
                     int dropIndex = toIndex;
-                    fromIndex -= _parent.VirtualScrollModule?.RowStartIndex ?? 0;
-                    toIndex -= _parent.VirtualScrollModule?.RowStartIndex ?? 0;
+                    // DOM virtualization indexes are already absolute.
+                    int rowStartIndex = _parent.EnableDomVirtualization ? 0 : _parent.VirtualScrollModule?.RowStartIndex ?? 0;
+                    fromIndex -= rowStartIndex;
+                    toIndex -= rowStartIndex;
                     int index = 0;
                     if (_isDataDeleted)
                     {
@@ -372,7 +397,7 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
                 else
                 {
-                    toIndex -= _parent.VirtualScrollModule?.RowStartIndex ?? 0;
+                    toIndex -= _parent.EnableDomVirtualization ? 0 : _parent.VirtualScrollModule?.RowStartIndex ?? 0;
                     CurrentViewData.InsertRange(toIndex, added);
                 }
                 _parent.CurrentViewData = (IEnumerable<object>)CurrentViewData;
@@ -383,15 +408,16 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         private async Task RefreshGridContent()
         {
-            if (_parent.EnableVirtualization && _parent.VirtualScrollModule != null)
+            if (_parent.EnableVirtualization && !_parent.EnableDomVirtualization && _parent.VirtualScrollModule != null)
             {
                 await _parent.VirtualScrollModule.CheckAndResetCache("RowDragAndDrop").ConfigureAwait(true);
                 _parent.VirtualScrollModule.QueriedCurrentViewData = _parent.CurrentViewData;
                 _parent.VirtualScrollModule.SetGeneratedData(_parent.VirtualScrollModule.RowStartIndex, _parent.VirtualScrollModule.RowEndIndex, _parent.VirtualScrollModule.QueriedCurrentViewData!);
             }
+            _isDomDataChanged = true;
             _parent.ForceUpdate = true;
             _parent.IsRowReordered = true;
-            string content = _parent.EnableVirtualization ? "VirtualComponentUpdate" : "ContentStateChanged";
+            string content = _parent.EnableVirtualization && !_parent.EnableDomVirtualization ? "VirtualComponentUpdate" : "ContentStateChanged";
             _parent.EventAggregator.Trigger(content, null!);
             _parent.IsRowReordered = false;
         }
@@ -422,6 +448,92 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         internal async Task ReorderRows(int fromIndex, int toIndex, string action = "delete", bool isDragWithinGrid = true, string targetClass = "", string targetId = "", object? targetDimension = null, DotNetObjectReference<GridJSInteropAdaptor<T>>? destInstance = null, bool outsideGrid = false, bool differentTValue = false, string? fromUid = null, string? toUid = null, bool withinBothGrid = false, double clientX = 0, double clientY = 0)
         {
+            if (!_parent.EnableDomVirtualization)
+            {
+                await ReorderRowsCore(fromIndex, toIndex, action, isDragWithinGrid, targetClass, targetId, targetDimension, destInstance, outsideGrid, differentTValue, fromUid, toUid, withinBothGrid, clientX, clientY).ConfigureAwait(true);
+                return;
+            }
+
+            if (_isDomReorderRunning)
+            {
+                return;
+            }
+            _isDomReorderRunning = true;
+            _isDomDataChanged = false;
+            DomVirtualHandler<T>? domVirtual = _parent.DomVirtualModule;
+            domVirtual?.CaptureScrollAnchor();
+            try
+            {
+                await ReorderRowsCore(fromIndex, toIndex, action, isDragWithinGrid, targetClass, targetId, targetDimension, destInstance, outsideGrid, differentTValue, fromUid, toUid, withinBothGrid, clientX, clientY).ConfigureAwait(true);
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ArgumentOutOfRangeException || e is KeyNotFoundException || e is NullReferenceException || e is InvalidCastException)
+            {
+                if (_parent.GridEvents?.OnActionFailure.HasDelegate == true)
+                {
+                    await _parent.GridEvents.OnActionFailure.InvokeAsync(new FailureEventArgs() { Error = e, Parent = _parent }).ConfigureAwait(true);
+                }
+            }
+            finally
+            {
+                _isDomReorderRunning = false;
+                _domDragRecord = null;
+                _domDragKey = null;
+                _domDragIndex = -1;
+                domVirtual?.FinishDropAnchor(_isDomDataChanged);
+            }
+        }
+
+        private async Task<T?> ResolveDomDragRecordAsync(int fromIndex)
+        {
+            T? atIndex = default;
+            List<T>? view = _parent.CurrentViewData?.Cast<T>().ToList();
+            if (view != null && fromIndex >= 0 && fromIndex < view.Count)
+            {
+                atIndex = view[fromIndex];
+            }
+            if (_domDragRecord != null && _domDragIndex == fromIndex)
+            {
+                if (atIndex == null)
+                {
+                    return (T)_domDragRecord;
+                }
+                // The record at the index must still be the one that was picked up (data can change during the drag).
+                string? currentKey = await GetKeyAsync(atIndex).ConfigureAwait(true);
+                if (_domDragKey != null && currentKey != _domDragKey)
+                {
+                    throw new InvalidOperationException("The dragged row no longer matches its primary key value; the drop was rejected.");
+                }
+                return atIndex;
+            }
+            return atIndex;
+        }
+
+        private async Task<string?> GetKeyAsync(object? record)
+        {
+            if (record == null)
+            {
+                return null;
+            }
+            List<string>? keys = await _parent.EditModule!.GetPrimaryKeyValue(record).ConfigureAwait(true);
+            return keys != null && keys.Count > 0 ? string.Join("|", keys) : null;
+        }
+
+        private object? ResolveDomTargetRecord(int toIndex)
+        {
+            if (_parent.EnableVirtualization && _parent.VirtualScrollModule != null)
+            {
+                if (_parent.VirtualScrollModule.GeneratedData.TryGetValue(toIndex, out IEnumerable<object>? cached) && cached != null)
+                {
+                    return cached.FirstOrDefault();
+                }
+                return _parent.VirtualScrollModule.CurrentViewDataLookup.TryGetValue(toIndex, out IEnumerable<object>? looked) ? looked?.FirstOrDefault() : null;
+            }
+            List<object>? view = _parent.CurrentViewData?.ToList();
+            return view != null && toIndex >= 0 && toIndex < view.Count ? view[toIndex] : null;
+        }
+
+        private async Task ReorderRowsCore(int fromIndex, int toIndex, string action = "delete", bool isDragWithinGrid = true, string targetClass = "", string targetId = "", object? targetDimension = null, DotNetObjectReference<GridJSInteropAdaptor<T>>? destInstance = null, bool outsideGrid = false, bool differentTValue = false, string? fromUid = null, string? toUid = null, bool withinBothGrid = false, double clientX = 0, double clientY = 0)
+        {
             var primaryKeyFields = await _parent.GetPrimaryKeyFieldNamesAsync().ConfigureAwait(true);
             var Primarykey = primaryKeyFields?.FirstOrDefault();
             List<T> SelectedRecords = new List<T>();
@@ -434,7 +546,15 @@ namespace Syncfusion.Blazor.Grids.Internal
                 IEnumerable<object>? Current = _parent.CurrentViewData;
                 object? CurrentData;
 
-                if (_parent.EnableVirtualization)
+                if (_parent.EnableDomVirtualization)
+                {
+                    CurrentData = ResolveDomTargetRecord(toIndex);
+                    if (CurrentData == null)
+                    {
+                        throw new InvalidOperationException("The drop target row is not available; the drop was rejected.");
+                    }
+                }
+                else if (_parent.EnableVirtualization)
                 {
                     var virtualModule = _parent.VirtualScrollModule;
                     CurrentData = virtualModule?.GeneratedData.Count == 0
@@ -571,6 +691,12 @@ namespace Syncfusion.Blazor.Grids.Internal
         internal async Task RowDragStartEvent(int FromIndex, string Uid)
         {
             DragRow = _parent.Rows.Find(r => r.Uid == Uid)!;
+            if (_parent.EnableDomVirtualization)
+            {
+                _domDragIndex = FromIndex;
+                _domDragRecord = _parent.Rows.Find(r => r.Uid == Uid)?.Data;
+                _domDragKey = await GetKeyAsync(_domDragRecord).ConfigureAwait(true);
+            }
             if (_parent.GridEvents?.RowDragStarting.HasDelegate == true || _parent.IsRenderedFromTreeGrid)
             {
                 List<T> selectedRecords = await _parent.GetSelectedRecordsAsync().ConfigureAwait(true);

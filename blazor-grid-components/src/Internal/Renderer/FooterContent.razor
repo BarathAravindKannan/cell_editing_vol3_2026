@@ -15,7 +15,7 @@
                     {
                     @if (Parent.ShouldRenderHiddenColumns || Row.Cells.Any(cell => (cell.Column?.Visible ?? false) && cell.AggregateColumn != null))
                         {
-                            <tr class="e-summaryrow" role="row">
+                            <tr class="e-summaryrow" role="row" data-sf-style="@GetSummaryRowStyle()">
                                 @foreach (Cell<object> Cell in Row.Cells)
                                 {
                                     if (IsFrozen == null || IsFrozen == Cell.IsFrozen && !Cell.IsFrozen || (Cell.Freeze.Equals(FreezeDirection.Left) && Cell.IsFrozen && IsFrozen == true && !IsFrozenRight) || (Cell.Freeze.Equals(FreezeDirection.Right) && Cell.IsFrozen && IsFrozen == true && IsFrozenRight))
@@ -200,6 +200,16 @@
     #endregion
 
     #region Aggregate Helper Methods
+
+    private string GetSummaryRowStyle()
+    {
+        if (Parent?.RowHeight > 0)
+        {
+            return $"height: {Parent.RowHeight}px";
+        }
+        return string.Empty;
+    }
+    
     private AggregateTemplateContext BuildAggregateContext(Cell<object> cell)
     {
         var context = new AggregateTemplateContext();

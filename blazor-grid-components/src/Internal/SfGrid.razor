@@ -197,7 +197,12 @@
         {
             <GridTooltip TValue="TValue"></GridTooltip>
         }
+        @if (EnableToolPanel)
+        {
+            <ToolPanelHost @ref="ToolPanelHostRef" TValue="TValue"></ToolPanelHost>
+        }
     </CascadingValue>
+    <div role="status" class="e-grid-announcement">@LiveRegionMessage</div>
 </div>
 
 @if (IsPrinting)

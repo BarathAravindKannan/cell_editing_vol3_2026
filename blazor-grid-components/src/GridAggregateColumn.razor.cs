@@ -118,6 +118,18 @@ namespace Syncfusion.Blazor.Grids
         public object? Type { get; set; }
 
         private object? _type { get; set; }
+        private AggregateType? _toolPanelTypeOverride;
+
+        internal static GridAggregateColumn CreateToolPanelColumn(string field, AggregateType type)
+        {
+            return new GridAggregateColumn { Field = field, Type = type };
+        }
+
+        internal void SetToolPanelType(AggregateType type)
+        {
+            Type = type;
+            _toolPanelTypeOverride = type;
+        }
 
         /// <summary>
         /// Initializes the component asynchronously and updates parent references.
@@ -140,13 +152,23 @@ namespace Syncfusion.Blazor.Grids
         {
             await base.OnParametersSetAsync().ConfigureAwait(true);
 
+            bool typeParameterChanged = !SfBaseUtils.Equals(Type, _type);
             if (!SfBaseUtils.Equals(ColumnName, _columnName) || !SfBaseUtils.Equals(Field, _field)
-                || !SfBaseUtils.Equals(Format, _format) || !SfBaseUtils.Equals(Type, _type))
+                || !SfBaseUtils.Equals(Format, _format) || typeParameterChanged)
             {
                 _columnName = ColumnName;
                 _field = Field;
                 _format = Format;
                 _type = Type;
+            }
+
+            if (typeParameterChanged)
+            {
+                _toolPanelTypeOverride = null;
+            }
+            else if (_toolPanelTypeOverride.HasValue)
+            {
+                Type = _toolPanelTypeOverride.Value;
             }
         }
     }

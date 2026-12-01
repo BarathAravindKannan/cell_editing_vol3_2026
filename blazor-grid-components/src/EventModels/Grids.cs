@@ -1188,10 +1188,39 @@ public class EmptyRecordTemplateContext
     }
 
     /// <summary>
+    /// Provides the foreign key details shared by the cell selection events.
+    /// </summary>
+    public class GridCellSelectionBaseArgs : GridEventBaseArgs
+    {
+        /// <summary>
+        /// Gets a value indicating whether the selected cell belongs to a foreign key column.
+        /// </summary>
+        /// <value>
+        /// <see langword="true"/> if the selected cell belongs to a
+        /// <see cref="Syncfusion.Blazor.Grids.GridForeignColumn{TValue}"/>; otherwise,
+        /// <see langword="false"/>.
+        /// </value>
+        public bool IsForeignKey { get; internal set; }
+
+        /// <summary>
+        /// Gets the display value of the foreign key column associated with the selected cell. 
+        /// </summary> 
+        /// <value> 
+        /// An <see cref="object"/> representing the display value of the foreign key column. 
+        /// For non-foreign-key columns, this value is <see langword="null"/>. 
+        /// If the resolved display value in the foreign data source is <see langword="null"/>, 
+        /// this property also returns <see langword="null"/>. 
+        /// Returns an empty string if no matching record is found in the foreign data source. 
+        /// Use <see cref="IsForeignKey"/> to determine whether the selected cell belongs to a foreign key column. 
+        /// </value> 
+        public object? ForeignKeyValue { get; internal set; }
+    }
+
+    /// <summary>
     /// Provides information about the <see cref="Syncfusion.Blazor.Grids.GridEvents{TValue}.CellDeselecting"/> event, and <see cref="Syncfusion.Blazor.Grids.GridEvents{TValue}.CellDeselected"/> event.
     /// </summary>
     /// <typeparam name="T">TValue of the grid component.</typeparam>
-    public class CellDeselectEventArgs<T> : GridEventBaseArgs
+    public class CellDeselectEventArgs<T> : GridCellSelectionBaseArgs
     {
         /// <summary>
         /// Gets the <see cref="MouseEventArgs"/> of the currently deselected/deselecting cell.
@@ -1462,7 +1491,7 @@ public class EmptyRecordTemplateContext
     /// Provides information about the <see cref="Syncfusion.Blazor.Grids.GridEvents{TValue}.CellSelected"/> event.
     /// </summary>
     /// <typeparam name="T">TValue of the grid component.</typeparam>
-    public class CellSelectEventArgs<T> : GridEventBaseArgs
+    public class CellSelectEventArgs<T> : GridCellSelectionBaseArgs
     {
         /// <summary>
         /// Gets the <see cref="MouseEventArgs"/> of the currently selected cell.
@@ -1547,7 +1576,7 @@ public class EmptyRecordTemplateContext
     /// Provides information about an <see cref="Syncfusion.Blazor.Grids.GridEvents{TValue}.CellSelecting"/> event.
     /// </summary>
     /// <typeparam name="T">TValue of the grid component.</typeparam>
-    public class CellSelectingEventArgs<T> : GridEventBaseArgs
+    public class CellSelectingEventArgs<T> : GridCellSelectionBaseArgs
     {
         /// <summary>
         /// Gets the <see cref="MouseEventArgs"/> of the currently selecting cell.
@@ -9441,5 +9470,47 @@ public class EmptyRecordTemplateContext
     /// </example>
     public class AdvancedFilteredEventArgs : AdvancedFilterEventArgs
     {
+    }
+
+    /// <summary>
+    /// Represents the details of a selected cell returned by <see cref="SfGrid{TValue}.GetSelectedCellsAsync"/>.
+    /// </summary>
+    /// <typeparam name="TValue">The type of the grid data.</typeparam>
+    public class SelectedCellInfo<TValue>
+    {
+        /// <summary>
+        /// Gets the index of the row that contains the selected cell.
+        /// </summary>
+        public int RowIndex { get; internal set; }
+
+        /// <summary>
+        /// Gets the index of the selected cell.
+        /// </summary>
+        public int CellIndex { get; internal set; }
+
+        /// <summary>
+        /// Gets the column that the selected cell belongs to.
+        /// </summary>
+        public GridColumn? Column { get; internal set; }
+
+        /// <summary>
+        /// Gets the field name of the column that the selected cell belongs to.
+        /// </summary>
+        public string? Field { get; internal set; }
+
+        /// <summary>
+        /// Gets the value of the selected cell.
+        /// </summary>
+        public object? Value { get; internal set; }
+
+        /// <summary>
+        /// Gets the foreign key display value of the selected cell. It is <c>null</c> for non foreign key columns.
+        /// </summary>
+        public string? ForeignKeyValue { get; internal set; }
+
+        /// <summary>
+        /// Gets the data of the row that contains the selected cell.
+        /// </summary>
+        public TValue? Data { get; internal set; }
     }
 }

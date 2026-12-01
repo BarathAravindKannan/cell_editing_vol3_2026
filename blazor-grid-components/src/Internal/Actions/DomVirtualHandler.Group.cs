@@ -80,7 +80,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             _loadingGroups.Clear();
         }
 
-        private bool DefaultExpand => _defaultExpand ?? !IsLazyGrouping;
+        private bool DefaultExpand => _defaultExpand
+            ?? (_parent.EnableVirtualization
+                ? !IsLazyGrouping && (_parent.GroupSettings?.ExpandAllGroups ?? false)
+                : !IsLazyGrouping);
 
         // Expand state lives in SfGrid.GroupStates, the store PersistGroupState already uses, so it survives recycling, paging,
         // sorting and filtering and Grouping<T> clears it on group / ungroup.
@@ -290,6 +293,8 @@ namespace Syncfusion.Blazor.Grids.Internal
             // Entry indexes after the toggled caption shifted: rebuild the window rows (only the window is generated again).
             RetainedRows.Clear();
             // Expanded details inside groups move with their rows (and are hidden in collapsed groups).
+            ResetRowHeightGeometry(content.ScrollRowCount, content.EstimatedRowHeight);
+            BeginRowHeightWindow();
             RebuildDetailHeights();
             content.ClearRowCache();
             await content.UpdateRenderedRowsAsync(true).ConfigureAwait(true);

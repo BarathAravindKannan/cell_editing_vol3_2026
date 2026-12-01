@@ -28,13 +28,6 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         //Mainly used for column virtualization cases updated when the axis is X
         private int TranslateY { get; set; }
-
-        /// <summary>
-        /// Height cache for DOM virtualization: keyed by (RowType, RecordId) to prevent cross-kind reuse.
-        /// RowType values: "Data", "DetailRow", "GroupCaption", "Summary"
-        /// Prevents DetailTemplate heights from polluting Data row heights, etc.
-        /// </summary>
-        private Dictionary<(string rowType, string recordId), int> _domVirtHeightCache { get; set; } = new Dictionary<(string rowType, string recordId), int>();
         #endregion
 
         #region Internal Properties
@@ -130,22 +123,6 @@ namespace Syncfusion.Blazor.Grids.Internal
         /// while virtualization is enabled and the new-row position is Bottom.
         /// </summary>
         internal bool HasAddOrCancelAction { get; set; }
-
-        /// <summary>
-        /// DOM Virtualization: Render window start index for rendering phase (independent from OverscanCount).
-        /// Used by GridVirtualContent.razor and GridContent.razor to cap rendered rows.
-        /// </summary>
-        internal int DomRenderStartIndex { get; set; }
-
-        /// <summary>
-        /// DOM Virtualization: Render window end index for rendering phase.
-        /// </summary>
-        internal int DomRenderEndIndex { get; set; }
-
-        /// <summary>
-        /// DOM Virtualization: Effective MaxPoolSize after clamping to safe floor (visible + RowBuffer).
-        /// </summary>
-        internal int EffectiveMaxPoolSize { get; set; } = 500;
         #endregion
 
         #region Constructor
@@ -192,12 +169,6 @@ namespace Syncfusion.Blazor.Grids.Internal
             FrozenCachedRowObject = new List<Row<object>>();
             ShiftSelectionRowIndexes = (-1, -1);
             ShiftSelectionCellIndexes = (-1, -1);
-
-            // Clear DOM virtualization height cache
-            if (_parent.EnableDomVirtualization)
-            {
-                _domVirtHeightCache.Clear();
-            }
         }
 
         /// <summary>
@@ -339,114 +310,6 @@ namespace Syncfusion.Blazor.Grids.Internal
 
         #region DOM Virtualization
 
-        /// <summary>
-        /// Gets the cached height for a row by (RowType, RecordId).
-        /// Returns the default row height if not found in cache.
-        /// </summary>
-        internal int GetCachedRowHeight(Row<object> row)
-        {
-            if (row == null || !_parent.EnableDomVirtualization)
-            {
-                return _parent.RowHeight > 0 ? (int)_parent.RowHeight : 30; // Default fallback
-            }
-
-            string recordId = GetRecordId(row);
-            if (_domVirtHeightCache.TryGetValue((row.RowType, recordId), out int cachedHeight))
-            {
-                return cachedHeight;
-            }
-
-            return _parent.RowHeight > 0 ? (int)_parent.RowHeight : 30;
-        }
-
-        /// <summary>
-        /// Caches the height for a row by (RowType, RecordId).
-        /// Prevents cross-kind reuse (e.g., DetailTemplate heights don't affect Data row heights).
-        /// </summary>
-        internal void CacheRowHeight(Row<object> row, int height)
-        {
-            if (row == null || !_parent.EnableDomVirtualization)
-            {
-                return;
-            }
-
-            string recordId = GetRecordId(row);
-            var cacheKey = (row.RowType, recordId);
-
-            if (_domVirtHeightCache.ContainsKey(cacheKey))
-            {
-                _domVirtHeightCache[cacheKey] = height;
-            }
-            else
-            {
-                _domVirtHeightCache.Add(cacheKey, height);
-            }
-        }
-
-        /// <summary>
-        /// Gets a unique identifier for a row (used as record ID in height cache).
-        /// Falls back to Index if Uid is not available.
-        /// </summary>
-        private string GetRecordId(Row<object> row)
-        {
-            if (row == null) return string.Empty;
-
-            // Try to use Uid if available (unique across all records)
-            if (!string.IsNullOrEmpty(row.Uid))
-            {
-                return row.Uid;
-            }
-
-            // Fall back to Index for fallback
-            return row.Index.ToString();
-        }
-
-        /// <summary>
-        /// Computes the render window for DOM virtualization.
-        /// Applies MaxPoolSize clamping with safe floor enforcement.
-        /// Safe floor = visible rows + RowBuffer (ensures no blank regions).
-        /// </summary>
-        internal void ComputeDomVirtualizationWindow(int scrollPosition, int viewportHeight)
-        {
-            if (!_parent.EnableDomVirtualization || _parent.DomVirtualizationSettings == null)
-            {
-                return;
-            }
-
-            int rowHeight = _parent.RowHeight > 0 ? (int)_parent.RowHeight : 30;
-            int visibleRows = viewportHeight / rowHeight;
-            int rowBuffer = (_parent.DomVirtualizationSettings.RowBuffer ?? 0) > 0 
-                ? _parent.DomVirtualizationSettings.RowBuffer.Value 
-                : 5;
-            int maxPoolSize = (_parent.DomVirtualizationSettings.MaxPoolSize ?? 0) > 0 
-                ? _parent.DomVirtualizationSettings.MaxPoolSize.Value 
-                : 500;
-
-            // Compute safe floor: must be at least visible + buffer
-            int safeFloor = visibleRows + rowBuffer;
-            int effectiveMaxPool = Math.Max(maxPoolSize, safeFloor);
-
-            // Log warning if clamped
-            if (effectiveMaxPool > maxPoolSize)
-            {
-                System.Diagnostics.Debug.WriteLine(
-                    $"[DOM Virt] MaxPoolSize clamped from {maxPoolSize} to {effectiveMaxPool} (safe floor: {visibleRows} visible + {rowBuffer} buffer)");
-            }
-
-            EffectiveMaxPoolSize = effectiveMaxPool;
-
-            // Compute render window start/end with RowBuffer offset
-            // RowBuffer is independent of OverscanCount: used for DOM-level buffering
-            int renderStart = Math.Max(0, (scrollPosition / rowHeight) - rowBuffer);
-            int renderEnd = Math.Min(renderStart + effectiveMaxPool, _parent.TotalItemCount);
-
-            DomRenderStartIndex = renderStart;
-            DomRenderEndIndex = renderEnd;
-
-            // Note: OverscanCount (via virtualIndex) is handled separately for data fetching via Fetch action.
-            // DOM Virt RowBuffer operates independently for DOM-only rendering optimization.
-        }
-
         internal async Task FetchRangeForDomAsync(int startIndex, int endIndex, int scrollTop)
         {
             NextRowToNavigate = 0;
@@ -461,87 +324,6 @@ namespace Syncfusion.Blazor.Grids.Internal
                 RHeight = RHeight
             };
             await HandleVerticalScrollAsync(action, scrollTop, -1, false, -1, false).ConfigureAwait(true);
-        }
-
-        /// <summary>
-        /// Clears DOM virtualization height cache for specific rows (selective invalidation).
-        /// Used when filtering, sorting, or editing affects certain records.
-        /// </summary>
-        internal void InvalidateDomVirtCacheForRows(IEnumerable<string> recordIds)
-        {
-            if (!_parent.EnableDomVirtualization || recordIds == null)
-            {
-                return;
-            }
-
-            var keysToRemove = new List<(string, string)>();
-            foreach (var recordId in recordIds)
-            {
-                foreach (var cacheKey in _domVirtHeightCache.Keys)
-                {
-                    if (cacheKey.recordId == recordId)
-                    {
-                        keysToRemove.Add(cacheKey);
-                    }
-                }
-            }
-
-            foreach (var key in keysToRemove)
-            {
-                _domVirtHeightCache.Remove(key);
-            }
-        }
-
-        /// <summary>
-        /// Clears all DOM virtualization height cache (full invalidation).
-        /// Used on paging, data source change, refresh.
-        /// </summary>
-        internal void ClearDomVirtCache()
-        {
-            if (_parent.EnableDomVirtualization)
-            {
-                _domVirtHeightCache.Clear();
-            }
-        }
-
-        /// <summary>
-        /// Updates height cache for a specific row after DOM measurement (AutoRowHeight).
-        /// Called when GridRow component measures actual rendered height (e.g., text wrapping).
-        /// </summary>
-        internal void UpdateRowHeightInCache(string rowType, string recordId, int measuredHeight)
-        {
-            if (!_parent.EnableDomVirtualization || measuredHeight <= 0)
-            {
-                return;
-            }
-
-            var cacheKey = (rowType, recordId);
-            if (_domVirtHeightCache.ContainsKey(cacheKey))
-            {
-                // Update existing height
-                _domVirtHeightCache[cacheKey] = measuredHeight;
-            }
-            else
-            {
-                // Add new height entry
-                _domVirtHeightCache[cacheKey] = measuredHeight;
-            }
-        }
-
-        /// <summary>
-        /// Gets cached height for a row, or default RowHeight if not cached.
-        /// </summary>
-        internal int GetRowHeightFromCache(string rowType, string recordId)
-        {
-            if (!_parent.EnableDomVirtualization)
-            {
-                return _parent.RowHeight > 0 ? (int)_parent.RowHeight : 30;
-            }
-
-            var cacheKey = (rowType, recordId);
-            return _domVirtHeightCache.ContainsKey(cacheKey) 
-                ? _domVirtHeightCache[cacheKey] 
-                : (_parent.RowHeight > 0 ? (int)_parent.RowHeight : 30);
         }
 
         #endregion

@@ -34,6 +34,9 @@ else
     [CascadingParameter]
     public IGrid? Parent { get; set; }
 
+    [CascadingParameter]
+    internal GridEditorValueContext? ToolPanelEditorContext { get; set; }
+
     [Parameter]
     public EditorDropDownModel? Model { get; set; }
 
@@ -44,10 +47,10 @@ else
 
     private string id => (ForeignKeyColumnParameters!.IsColumnUidRequired && ForeignKeyColumnParameters.DuplicateForeignkeyField!.Equals(Model!.Column!.Field)) ? Model.Column.Uid : Model!.Column!.Field;
 
-    internal void ValueChange<T, TData>(ChangeEventArgs<T, TData> args)
+    internal async Task ValueChange<T, TData>(ChangeEventArgs<T, TData> args)
     {
         Model!.Value = args.Value!;
-        Parent!.SetValue<T>((T)Model?.Value!, Model?.Column?.Field!);
+        await SetFieldValue((T)Model?.Value!).ConfigureAwait(true);
         var columnData = Model?.Column?.ColumnData as IEnumerable<object>;
         string? fieldName = Model?.Column?.Field;
         if (columnData != null && !columnData.Any(column => DataUtil.GetObject(fieldName!, column)?.ToString() == args?.Value?.ToString()))
@@ -61,10 +64,22 @@ else
         }
     }
 
-    internal void ValueChanged<TVal>(TVal newValue)
+    internal Task ValueChanged<TVal>(TVal newValue)
     {
         Model!.Value = newValue!;
-        Parent!.SetValue<TVal>(newValue, Model?.Column?.Field!);
+        return SetFieldValue(newValue);
+    }
+
+    private async Task SetFieldValue<TVal>(TVal value)
+    {
+        if (ToolPanelEditorContext != null && Model?.Column != null)
+        {
+            await ToolPanelEditorContext.SetValueAsync(Model.Column, value).ConfigureAwait(true);
+        }
+        else
+        {
+            Parent!.SetValue<TVal>(value, Model?.Column?.Field!);
+        }
     }
 }
 

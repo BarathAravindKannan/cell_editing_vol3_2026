@@ -473,7 +473,7 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
         }
 
-        internal async Task UpdateRow(double index, object data)
+        internal async Task UpdateRow(double index, object data, bool honorCancel = false)
         {
             CloneRowData(data);
             var PrimaryKeys = await Parent.GetPrimaryKeyFieldNamesAsync().ConfigureAwait(true);
@@ -502,8 +502,10 @@ namespace Syncfusion.Blazor.Grids.Internal
             }
             await Parent.EventAggregator.NotifyAsync("RowUpdating", saveEventArgs).ConfigureAwait(true);
             Parent.EditModule!.IsAdd = false;
-            if (Parent.DataModule != null)
+            if (Parent.DataModule != null && !(honorCancel && saveEventArgs.Cancel))
+            {
                 await Parent.DataModule.GetData(args, eventArgs: saveEventArgs, requestType: "Save").ConfigureAwait(true);
+            }
             Parent.EditModule.IsAdd = Parent.EditSettings!.ShowAddNewRow ? true : false;
             await Parent.ModelChanged(new ActionEventArgs<T>() { Cancel = false, RequestType = Action.Refresh }, requestType: "Save", eventArgs: saveEventArgs, isSavingTriggered: true).ConfigureAwait(true);
         }
@@ -926,7 +928,9 @@ namespace Syncfusion.Blazor.Grids.Internal
             {
                 await SaveCell().ConfigureAwait(true);
                 var PrimaryFields = await Parent.GetPrimaryKeyFieldNamesAsync().ConfigureAwait(true);
-                BatchChanges<T>? BatchChanges = GetBatchChanges();
+                BatchChanges<T> BatchChanges = GetBatchChanges();
+                int addedRecordCount = BatchChanges.AddedRecords.Count;
+                int deletedRecordCount = BatchChanges.DeletedRecords.Count;
 
                 if (Parent.GridEvents?.OnBatchSave.HasDelegate == true || Parent.IsRenderedFromTreeGrid)
                 {
@@ -972,6 +976,14 @@ namespace Syncfusion.Blazor.Grids.Internal
                 }
                 Parent.PreventRender(false);
                 await Parent.DataProcess(actionArgs: new ActionEventArgs<T>() { RequestType = Action.BatchSave }).ConfigureAwait(true);
+                if (addedRecordCount > 0)
+                {
+                    await Parent.UpdateLiveRegionAnnouncement("BatchAdd", addedRecordCount).ConfigureAwait(true);
+                }
+                if (deletedRecordCount > 0)
+                {
+                    await Parent.UpdateLiveRegionAnnouncement("BatchDelete", deletedRecordCount).ConfigureAwait(true);
+                }
                 if(Parent.SelectionModule != null)
                 {
                     Parent.SelectionModule.AutofillChanges();
@@ -1006,12 +1018,12 @@ namespace Syncfusion.Blazor.Grids.Internal
                 row.Index = atTop ? -1 : Parent.DomVirtualModule!.TotalRowCount;
                 if (atTop)
                 {
-                    Parent.DomVirtualModule.AddedRows.Insert(0, row);
+                    Parent.DomVirtualModule!.AddedRows.Insert(0, row);
                     Parent.Rows.Insert(0, row);
                 }
                 else
                 {
-                    Parent.DomVirtualModule.AddedRows.Add(row);
+                    Parent.DomVirtualModule!.AddedRows.Add(row);
                     Parent.Rows.Add(row);
                 }
                 addedRowIndex = row.Index.Value;

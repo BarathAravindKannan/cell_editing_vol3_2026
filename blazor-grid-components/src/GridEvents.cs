@@ -1018,6 +1018,54 @@ namespace Syncfusion.Blazor.Grids
         public EventCallback<ColumnVisibilityChangedEventArgs> ColumnVisibilityChanged { get; set; }
 
         /// <summary>
+        /// Triggers before a sidebar tool panel is opened. Set <see cref="ToolPanelEventArgs.Cancel"/> to <c>true</c> to prevent opening.
+        /// </summary>
+        /// <remarks>Runs only when <see cref="SfGrid{TValue}.EnableToolPanel"/> is <c>true</c>. Switching panels also triggers this event.</remarks>
+        /// <example>
+        /// <code><![CDATA[
+        /// <SfGrid DataSource="@Orders" EnableToolPanel="true">
+        ///     <GridEvents TValue="Order" ToolPanelOpen="OpenHandler"></GridEvents>
+        /// </SfGrid>
+        /// @code {
+        ///     private void OpenHandler(ToolPanelEventArgs args)
+        ///     {
+        ///         args.Cancel = args.PanelId == "columns";
+        ///     }
+        /// }
+        /// ]]></code>
+        /// </example>
+        [Parameter]
+        public EventCallback<ToolPanelEventArgs> ToolPanelOpen { get; set; }
+
+        /// <summary>
+        /// Triggers after a sidebar tool panel is opened.
+        /// </summary>
+        /// <remarks>Runs only when <see cref="SfGrid{TValue}.EnableToolPanel"/> is <c>true</c>, after the panel is opened.</remarks>
+        [Parameter]
+        public EventCallback<ToolPanelStateEventArgs> ToolPanelOpened { get; set; }
+
+        /// <summary>
+        /// Triggers before the opened sidebar tool panel is closed. Set <see cref="ToolPanelEventArgs.Cancel"/> to <c>true</c> to keep it open.
+        /// </summary>
+        /// <remarks>Runs only when <see cref="SfGrid{TValue}.EnableToolPanel"/> is <c>true</c>. Set <see cref="ToolPanelEventArgs.Cancel"/> to keep the panel open.</remarks>
+        [Parameter]
+        public EventCallback<ToolPanelEventArgs> ToolPanelClose { get; set; }
+
+        /// <summary>
+        /// Triggers after the sidebar tool panel is closed.
+        /// </summary>
+        /// <remarks>Runs only when <see cref="SfGrid{TValue}.EnableToolPanel"/> is <c>true</c>, after the panel is closed.</remarks>
+        [Parameter]
+        public EventCallback<ToolPanelStateEventArgs> ToolPanelClosed { get; set; }
+
+        /// <summary>
+        /// Triggers the first time a tool panel's content is rendered.
+        /// </summary>
+        /// <remarks>Runs only when <see cref="SfGrid{TValue}.EnableToolPanel"/> is <c>true</c>. The callback provides the rendered panel element.</remarks>
+        [Parameter]
+        public EventCallback<ToolPanelCreatedEventArgs> ToolPanelCreated { get; set; }
+
+        /// <summary>
         /// Gets or sets an event callback that is raised when the grid actions such as sorting, paging, grouping, ungrouping, reorder, rowdraganddrop, filtering, add, edit, delete, save and cancel action begins.
         /// </summary>
         /// <remarks>

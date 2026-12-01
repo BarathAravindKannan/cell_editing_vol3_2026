@@ -384,6 +384,7 @@ namespace Syncfusion.Blazor.Grids
             {
                 await GridEvents.Searched.InvokeAsync(searchCompleteEventArgs).ConfigureAwait(true);
             }
+            await UpdateLiveRegionAnnouncement(nameof(Action.Searching)).ConfigureAwait(true);
         }
 
         /// <summary>
@@ -411,6 +412,10 @@ namespace Syncfusion.Blazor.Grids
                 await GridEvents.RowUpdated.InvokeAsync(savedEventArgs).ConfigureAwait(true);
             }
             await EventAggregator.NotifyAsync("RowUpdated", savedEventArgs).ConfigureAwait(true);
+            if (savedEventArgs.Action == SaveActionType.Added)
+            {
+                await UpdateLiveRegionAnnouncement("Add").ConfigureAwait(true);
+            }
         }
 
         /// <summary>
@@ -434,6 +439,7 @@ namespace Syncfusion.Blazor.Grids
                 await GridEvents.RowDeleted.InvokeAsync(deletedEventArgs).ConfigureAwait(true);
             }
             await EventAggregator.NotifyAsync("RowDeleted", deletedEventArgs).ConfigureAwait(true);
+            await UpdateLiveRegionAnnouncement(nameof(Action.Delete), deletedEventArgs.Datas?.Count ?? 1).ConfigureAwait(true);
         }
 
         /// <summary>
@@ -457,6 +463,7 @@ namespace Syncfusion.Blazor.Grids
             {
                 await GridEvents.Filtered.InvokeAsync(filteredEventArgs).ConfigureAwait(true);
             }
+            await UpdateLiveRegionAnnouncement(nameof(Action.Filtering)).ConfigureAwait(true);
         }
         
         /// <summary>
